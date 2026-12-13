@@ -4,10 +4,20 @@ export type { UpdaterState } from "@sutradhar/app/updater"
 
 export type UpdaterReadyRecord = { version: string }
 
+export type UpdaterCheckOptions = {
+  force?: boolean
+}
+
 export type UpdaterBackend = {
-  checkForUpdates(): Promise<{ isUpdateAvailable?: boolean; updateInfo?: { version?: string } } | null | undefined>
-  downloadUpdate(onProgress?: (percent?: number) => void): Promise<unknown>
-  quitAndInstall(): void | Promise<void>
+  checkForUpdates(
+    options?: UpdaterCheckOptions,
+  ): Promise<{ isUpdateAvailable?: boolean; updateInfo?: { version?: string } } | null | undefined>
+  downloadUpdate(onProgress?: (percent?: number) => void, options?: UpdaterCheckOptions): Promise<unknown>
+  /**
+   * Return `true` when the installer/app exit was successfully initiated so state
+   * stays in `installing` until exit; return `false` or `void` when the app kept running.
+   */
+  quitAndInstall(): boolean | void | Promise<boolean | void>
 }
 
 type UpdaterPersistence = {
@@ -35,14 +45,14 @@ export function createUpdaterController(input: {
     return state
   }
 
-  const check = () => {
+  const check = (options?: UpdaterCheckOptions) => {
     if (!input.enabled) return Promise.resolve(state)
-    if (state.status === "ready") return Promise.resolve(state)
+    if (!options?.force && state.status === "ready") return Promise.resolve(state)
     if (pending) return pending
 
     pending = (async () => {
       transition({ status: "checking" })
-      const result = await input.backend.checkForUpdates()
+      const result = await input.backend.checkForUpdates(options)
       const version = result?.updateInfo?.version
       if (!result?.isUpdateAvailable || !version || version === input.currentVersion) {
         await input.persistence.clear()
@@ -54,7 +64,7 @@ export function createUpdaterController(input: {
         if (state.status === "downloading" && state.version === version && state.percent !== percent) {
           transition({ status: "downloading", version, percent })
         }
-      })
+      }, options)
       await input.persistence.set({ version })
       return transition({ status: "ready", version })
     })()
@@ -90,8 +100,10 @@ export function createUpdaterController(input: {
       await input
         .stop()
         .then(async () => {
-          await input.backend.quitAndInstall()
-          transition({ status: "ready", version })
+          const exiting = await input.backend.quitAndInstall()
+          if (exiting !== true) {
+            transition({ status: "ready", version })
+          }
         })
         .catch((error) => {
           transition({ status: "ready", version })

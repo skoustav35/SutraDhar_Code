@@ -8,8 +8,8 @@ const DISPLAY_SDK_VERSION = "1"
 const INSTALL_UID_KEY = "sutradhar.adviverse.install_uid"
 const MUTED_CREATIVES_KEY = "sutradhar.adviverse.muted_creatives"
 const DEFAULT_CACHE_TTL_MS = 60_000
-const NO_FILL_CACHE_TTL_MS = 15_000
-const DEFAULT_TIMEOUT_MS = 4_000
+const NO_FILL_CACHE_TTL_MS = 8_000
+const DEFAULT_TIMEOUT_MS = 10_000
 
 export interface AdviverseConsent {
   /** '0' = contextual only (default), '1' = personalized, 'n' = no requests */
@@ -34,10 +34,11 @@ export interface DesktopAdCreative {
 export interface DisplayAdCreative {
   readonly id: string
   readonly creativeId?: string
-  readonly format: "banner" | "native"
+  readonly format: "banner" | "native" | "html"
   readonly width?: number
   readonly height?: number
   readonly assetUrl?: string
+  readonly html?: string
   readonly title?: string
   readonly body?: string
   readonly cta?: string
@@ -84,6 +85,7 @@ export interface DesktopAdRequest {
 
 export interface DisplayAdRequest {
   readonly token: string
+  readonly fallbackTokens?: readonly string[]
   readonly width?: number
   readonly height?: number
   readonly sizes?: string
@@ -91,6 +93,7 @@ export interface DisplayAdRequest {
   readonly bundleId?: string
   readonly serveBaseUrl?: string
   readonly keywords?: readonly string[]
+  readonly excludeCreativeId?: string
   readonly timeoutMs?: number
   readonly consent?: AdviverseConsent
   readonly client?: string
@@ -214,8 +217,17 @@ function resolveAbsUrl(raw: unknown, base: string): string {
   return ""
 }
 
-function sendBeaconUrl(url: string | undefined, fetchImpl: typeof fetch = fetch): void {
+function sendBeaconUrl(url: string | undefined, fetchImpl: typeof fetch = fetch, refererOrigin?: string): void {
   if (!url || !/^https?:\/\//i.test(url)) return
+  try {
+    const bridge = (globalThis as any)?.adviverse
+    if (fetchImpl === globalThis.fetch && typeof bridge?.beacon === "function") {
+      void Promise.resolve(bridge.beacon(url, refererOrigin)).catch(() => undefined)
+      return
+    }
+  } catch {
+    // Fall back below
+  }
   try {
     if (
       fetchImpl === globalThis.fetch &&
@@ -407,28 +419,83 @@ export function mapDisplayApiResponse(
   base: string,
   fetchImpl: typeof fetch = fetch,
   requestedAtMs?: number,
+  refererOrigin?: string,
 ): DisplayAdCreative | null {
   if (!raw || typeof raw !== "object") return null
-  const requestId = typeof raw.request_id === "string" ? raw.request_id.trim() : ""
-  const clickUrl = resolveAbsUrl(raw.click_url, base)
-  const impUrl = resolveAbsUrl(raw.imp_url, base)
-  const viewableUrl = resolveAbsUrl(raw.viewable_url, base)
-  const muteUrl = resolveAbsUrl(raw.mute_url, base)
-  const creative = (raw.creative && typeof raw.creative === "object" ? raw.creative : {}) as Record<string, unknown>
 
-  const assetUrl = resolveAbsUrl(creative.asset_url || creative.main_image_url, base)
-  const title = typeof creative.title === "string" ? creative.title.trim() : ""
-  const description = typeof creative.description === "string" ? creative.description.trim() : ""
+  // Support /terminal JSON payloads seamlessly when returned via fallback waterfall
+  if (typeof raw.text === "string" && raw.text.trim() && !raw.creative) {
+    const clickUrl = resolveAbsUrl(raw.url || raw.short_url || raw.click_url, base)
+    if (!clickUrl) return null
+    const impUrl = resolveAbsUrl(raw.impression_url || raw.imp_url, base)
+    let fired = false
+    return {
+      id: typeof raw.request_id === "string" && raw.request_id.trim() ? raw.request_id.trim() : `term_${Date.now()}`,
+      creativeId: typeof raw.id === "string" ? raw.id.trim() : undefined,
+      format: "native",
+      title: raw.text.trim(),
+      body: typeof raw.body === "string" ? raw.body.trim() || undefined : undefined,
+      cta: typeof raw.cta === "string" ? raw.cta.trim() || undefined : undefined,
+      advertiser:
+        (typeof raw.brand === "string" && raw.brand.trim()) ||
+        (typeof raw.advertiser === "string" && raw.advertiser.trim()) ||
+        "Sponsored",
+      label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : "Ad",
+      url: clickUrl,
+      reportUrl: resolveAbsUrl(raw.report_url, base) || `${base}/report`,
+      trackImpression() {
+        if (fired || !impUrl) return
+        fired = true
+        sendBeaconUrl(impUrl, fetchImpl, refererOrigin)
+      },
+      trackViewable: () => undefined,
+      mute: () => undefined,
+    }
+  }
+
+  const requestId =
+    (typeof raw.request_id === "string" && raw.request_id.trim()) ||
+    (typeof raw.id === "string" && raw.id.trim()) ||
+    ""
+  const creative = (raw.creative && typeof raw.creative === "object" ? raw.creative : {}) as Record<string, unknown>
+  const clickUrl = resolveAbsUrl(raw.click_url || raw.url || creative.click_url || creative.url, base)
+  const impUrl = resolveAbsUrl(raw.imp_url || raw.impression_url || creative.imp_url, base)
+  const viewableUrl = resolveAbsUrl(raw.viewable_url || creative.viewable_url, base)
+  const muteUrl = resolveAbsUrl(raw.mute_url || creative.mute_url, base)
+
+  const assetUrl = resolveAbsUrl(
+    creative.asset_url || creative.main_image_url || creative.image_url || raw.asset_url || raw.image_url,
+    base,
+  )
+  const html =
+    (typeof creative.html === "string" && creative.html.trim()) ||
+    (typeof creative.markup === "string" && creative.markup.trim()) ||
+    (typeof creative.snippet === "string" && creative.snippet.trim()) ||
+    (typeof raw.html === "string" && raw.html.trim()) ||
+    ""
+  const title =
+    (typeof creative.title === "string" && creative.title.trim()) ||
+    (typeof raw.title === "string" && raw.title.trim()) ||
+    ""
+  const description =
+    (typeof creative.description === "string" && creative.description.trim()) ||
+    (typeof creative.body === "string" && creative.body.trim()) ||
+    (typeof raw.description === "string" && raw.description.trim()) ||
+    ""
   const creativeId = typeof creative.id === "string" ? creative.id.trim() : undefined
 
-  if (!requestId || !clickUrl || !impUrl || (!assetUrl && !title)) return null
+  if (!html && (!requestId || !clickUrl || !impUrl || (!assetUrl && !title))) return null
 
   const advertiser =
     (typeof creative.brand_name === "string" && creative.brand_name.trim()) ||
     (typeof creative.advertiser === "string" && creative.advertiser.trim()) ||
+    (typeof raw.advertiser === "string" && raw.advertiser.trim()) ||
     "Sponsored"
-  const format: "banner" | "native" =
-    raw.format === "banner" || (Boolean(assetUrl) && !title) ? "banner" : "native"
+  const format: "banner" | "native" | "html" = html
+    ? "html"
+    : raw.format === "banner" || (Boolean(assetUrl) && !title)
+      ? "banner"
+      : "native"
 
   let impFired = false
   let measurableFired = false
@@ -436,12 +503,13 @@ export function mapDisplayApiResponse(
   let muted = false
 
   return {
-    id: requestId,
+    id: requestId || `ad_${Date.now()}`,
     creativeId,
     format,
     width: typeof creative.width === "number" ? creative.width : undefined,
     height: typeof creative.height === "number" ? creative.height : undefined,
     assetUrl: assetUrl || undefined,
+    html: html || undefined,
     title: title || undefined,
     body: description || undefined,
     cta: (typeof creative.cta === "string" && creative.cta.trim()) || undefined,
@@ -449,12 +517,12 @@ export function mapDisplayApiResponse(
     label: "Ad",
     url: clickUrl,
     iconUrl: resolveAbsUrl(creative.icon_url, base) || undefined,
-    reportUrl: resolveAbsUrl(raw.report_url, base) || `${base}/report?rid=${encodeURIComponent(requestId)}`,
+    reportUrl: resolveAbsUrl(raw.report_url, base) || `${base}/report?rid=${encodeURIComponent(requestId || "ad")}`,
     why: typeof creative.why === "string" ? creative.why.trim() : undefined,
     trackImpression() {
-      if (impFired) return
+      if (impFired || !impUrl) return
       impFired = true
-      sendBeaconUrl(appendBeaconParams(impUrl, `vt=${Date.now()}`), fetchImpl)
+      sendBeaconUrl(appendBeaconParams(impUrl, `vt=${Date.now()}`), fetchImpl, refererOrigin)
     },
     trackMeasurable() {
       if (measurableFired || !viewableUrl) return
@@ -463,6 +531,7 @@ export function mapDisplayApiResponse(
       sendBeaconUrl(
         appendBeaconParams(viewableUrl, `stage=measurable&pct=100&dur=0&vt=${Date.now()}&r=${latency}`),
         fetchImpl,
+        refererOrigin,
       )
     },
     trackViewable() {
@@ -471,13 +540,14 @@ export function mapDisplayApiResponse(
       sendBeaconUrl(
         appendBeaconParams(viewableUrl, `stage=viewable&pct=100&dur=1000&vt=${Date.now()}`),
         fetchImpl,
+        refererOrigin,
       )
     },
     mute() {
       if (muted) return
       muted = true
       rememberMutedCreativeId(creativeId)
-      sendBeaconUrl(muteUrl, fetchImpl)
+      sendBeaconUrl(muteUrl, fetchImpl, refererOrigin)
     },
   }
 }
@@ -485,6 +555,76 @@ export function mapDisplayApiResponse(
 export async function fetchDisplayAd(cfg: DisplayAdRequest): Promise<DisplayAdCreative | null> {
   const token = cfg.token?.trim()
   if (!token || cfg.consent?.ac === "n") return null
+
+  const width = Math.max(1, Math.trunc(cfg.width ?? 280))
+  const height = Math.max(1, Math.trunc(cfg.height ?? 250))
+  const cacheKey = `${token}:${width}x${height}`
+  const now = Date.now()
+  if (!cfg.forceRefresh) {
+    const hit = displayCache.get(cacheKey)
+    if (hit && now - hit.at < (hit.ad ? DEFAULT_CACHE_TTL_MS : NO_FILL_CACHE_TTL_MS)) {
+      return hit.ad
+    }
+  }
+
+  const base = (cfg.serveBaseUrl || DEFAULT_ADVIVERSE_SERVE_BASE).replace(/\/+$/, "")
+  const pageOrigin = normalizeAppPageOrigin(cfg.appDomain)
+  const requestedAtMs = Date.now()
+
+  // Prefer Electron main-process net.fetch IPC bridge (zero CORS/oc://renderer Origin issues,
+  // automatic web -> app -> fallbackTokens -> terminal waterfall with full logging).
+  const bridge = (globalThis as any)?.adviverse
+  if (!cfg.fetchImpl && typeof bridge?.fetchDisplayAd === "function") {
+    try {
+      const ac = resolveDefaultAdviverseAc(cfg.consent?.ac)
+      const mainRes = await bridge.fetchDisplayAd({
+        token,
+        fallbackTokens: cfg.fallbackTokens,
+        width,
+        height,
+        sizes: cfg.sizes,
+        appDomain: cfg.appDomain,
+        bundleId: cfg.bundleId,
+        serveBaseUrl: base,
+        keywords: cfg.keywords,
+        uid: ac === "1" ? getOrCreateInstallUid() : undefined,
+        ac,
+        gdpr: cfg.consent?.gdpr,
+        usPrivacy: cfg.consent?.usPrivacy,
+        excludeCreativeId: cfg.excludeCreativeId,
+        forceRefresh: cfg.forceRefresh,
+      })
+      let resolved: DisplayAdCreative | null = null
+      if (mainRes?.ok) {
+        if (mainRes.body) {
+          resolved = mapDisplayApiResponse(mainRes.body, base, globalThis.fetch, requestedAtMs, pageOrigin)
+        } else if (typeof mainRes.html === "string" && mainRes.html.trim()) {
+          resolved = {
+            id: `html_${Date.now()}`,
+            format: "html",
+            width,
+            height,
+            html: mainRes.html.trim(),
+            advertiser: "Sponsored",
+            label: "Ad",
+            url: "",
+            reportUrl: `${base}/report`,
+            trackImpression: () => undefined,
+            trackViewable: () => undefined,
+            mute: () => undefined,
+          }
+        }
+      } else {
+        console.debug(
+          `[adviverse] main display tag=${token} status=${mainRes?.status ?? 204} reason=${mainRes?.noFillReason ?? "no_fill"}`,
+        )
+      }
+      displayCache.set(cacheKey, { at: Date.now(), ad: resolved })
+      return resolved
+    } catch (error) {
+      console.warn(`[adviverse] main bridge fetch failed for tag=${token}:`, error)
+    }
+  }
 
   // Support legacy terminal tokens seamlessly if configured in Admin
   if (/^(ts_|ak_)/.test(token)) {
@@ -507,32 +647,19 @@ export async function fetchDisplayAd(cfg: DisplayAdRequest): Promise<DisplayAdCr
       advertiser: legacy.brand || "Sponsored",
       label: legacy.label || "Ad",
       url: legacy.url,
-      reportUrl: `${(cfg.serveBaseUrl || DEFAULT_ADVIVERSE_SERVE_BASE).replace(/\/+$/, "")}/report`,
+      reportUrl: `${base}/report`,
       trackImpression: legacy.trackImpression,
       trackViewable: () => undefined,
       mute: () => undefined,
     }
   }
 
-  const width = Math.max(1, Math.trunc(cfg.width ?? 280))
-  const height = Math.max(1, Math.trunc(cfg.height ?? 250))
-  const cacheKey = `${token}:${width}x${height}`
-  const now = Date.now()
-  if (!cfg.forceRefresh) {
-    const hit = displayCache.get(cacheKey)
-    if (hit && now - hit.at < (hit.ad ? DEFAULT_CACHE_TTL_MS : NO_FILL_CACHE_TTL_MS)) {
-      return hit.ad
-    }
-  }
-
   const fetchImpl = cfg.fetchImpl ?? globalThis.fetch
   if (typeof fetchImpl !== "function") return null
 
-  const base = (cfg.serveBaseUrl || DEFAULT_ADVIVERSE_SERVE_BASE).replace(/\/+$/, "")
   const requestUrl = buildDisplayAdRequestUrl(cfg)
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS)
-  const requestedAtMs = Date.now()
 
   let resolved: DisplayAdCreative | null = null
   try {
@@ -542,7 +669,7 @@ export async function fetchDisplayAd(cfg: DisplayAdRequest): Promise<DisplayAdCr
     })
     if (res.status === 200) {
       const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
-      resolved = mapDisplayApiResponse(body, base, fetchImpl, requestedAtMs)
+      resolved = mapDisplayApiResponse(body, base, fetchImpl, requestedAtMs, pageOrigin)
     } else if (res.status === 204) {
       const reason = res.headers?.get?.("x-adviverse-nofill") || "no_fill"
       if (!cfg.fetchImpl && !requestUrl.includes("client=web")) {
@@ -554,16 +681,21 @@ export async function fetchDisplayAd(cfg: DisplayAdRequest): Promise<DisplayAdCr
         })
         if (webRes.status === 200) {
           const body = (await webRes.json().catch(() => null)) as Record<string, unknown> | null
-          resolved = mapDisplayApiResponse(body, base, fetchImpl, requestedAtMs)
+          resolved = mapDisplayApiResponse(body, base, fetchImpl, requestedAtMs, pageOrigin)
         } else if (webRes.status === 204) {
           const webReason = webRes.headers?.get?.("x-adviverse-nofill") || "no_fill"
           console.debug(`[adviverse] display tag=${token} 204 (app=${reason}, web=${webReason})`)
+        } else {
+          console.warn(`[adviverse] display tag=${token} unexpected web retry status=${webRes.status}`)
         }
       } else {
         console.debug(`[adviverse] display tag=${token} 204 (${reason})`)
       }
+    } else {
+      console.warn(`[adviverse] display tag=${token} unexpected status=${res.status}`)
     }
-  } catch {
+  } catch (error) {
+    console.warn(`[adviverse] display tag=${token} fetch error:`, error)
     resolved = null
   } finally {
     clearTimeout(timer)

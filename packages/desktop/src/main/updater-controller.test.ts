@@ -148,4 +148,30 @@ describe("updater controller", () => {
     expect(states.some((s) => s.status === "downloading" && s.percent === 25)).toBe(true)
     expect(states.some((s) => s.status === "downloading" && s.percent === 75)).toBe(true)
   })
+
+  test("stays in installing state when quitAndInstall returns true (exit initiated) and supports force re-check", async () => {
+    let checkForceFlag: boolean | undefined
+    const controller = createUpdaterController({
+      enabled: true,
+      currentVersion: "1.0.1",
+      backend: {
+        checkForUpdates: async (opts) => {
+          checkForceFlag = opts?.force
+          return { isUpdateAvailable: true, updateInfo: { version: "1.0.2" } }
+        },
+        downloadUpdate: async () => {},
+        quitAndInstall: () => true,
+      },
+      persistence: { get: () => undefined, set() {}, clear() {} },
+      stop: async () => {},
+    })
+
+    await controller.start()
+    expect(checkForceFlag).toBeUndefined()
+    await controller.check({ force: true })
+    expect(checkForceFlag).toBe(true)
+
+    await controller.install()
+    expect(controller.getState()).toEqual({ status: "installing", version: "1.0.2" })
+  })
 })

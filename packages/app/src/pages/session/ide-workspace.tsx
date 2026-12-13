@@ -241,7 +241,7 @@ export function IdeWorkspace(props: {
         </Show>
         </div>
 
-        <SidebarAdCompartment compact opened={() => true} />
+        <SidebarAdCompartment compact priority={3} opened={() => true} />
 
         <ResizeHandle
           direction="horizontal"

@@ -288,6 +288,21 @@
   border-radius: 8px;
 }
 
+.sutradhar-ad-sdk-frame-host {
+  width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.sutradhar-ad-sdk-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+
 /* 2. Thinking / Working Status Strip */
 .sutradhar-ad-thinking {
   margin-top: 6px;

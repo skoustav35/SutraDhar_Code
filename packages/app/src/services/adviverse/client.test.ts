@@ -203,4 +203,54 @@ describe("Adviverse Client", () => {
     expect(requestedUrls.filter((u) => u.includes("/viewable?rid=req_banner_1")).length).toBe(1)
     expect(requestedUrls.filter((u) => u.includes("/mute?rid=req_banner_1")).length).toBe(1)
   })
+
+  test("uses window.adviverse.fetchDisplayAd and window.adviverse.beacon bridge when available in Electron", async () => {
+    const bridgeCalls: Array<Record<string, unknown>> = []
+    const beaconCalls: Array<{ url: string; origin?: string }> = []
+    ;(globalThis as any).adviverse = {
+      openExternal: () => Promise.resolve(),
+      fetchDisplayAd: async (req: Record<string, unknown>) => {
+        bridgeCalls.push(req)
+        return {
+          ok: true,
+          status: 200,
+          strategy: "web",
+          body: {
+            request_id: "req_bridge_1",
+            format: "banner",
+            click_url: "/click?rid=req_bridge_1",
+            imp_url: "/imp?rid=req_bridge_1",
+            creative: {
+              id: "cr_bridge",
+              advertiser: "BridgeSponsor",
+              asset_url: "https://cdn.adviverse.com/banner.png",
+              width: 300,
+              height: 250,
+            },
+          },
+        }
+      },
+      beacon: async (url: string, origin?: string) => {
+        beaconCalls.push({ url, origin })
+        return true
+      },
+    }
+
+    const ad = await fetchDisplayAd({
+      token: "tk_0cd131cffe37fe13ca",
+      fallbackTokens: ["tk_f1b48a25accc5835f9"],
+      appDomain: "https://sutradhar-portal.vercel.app",
+      bundleId: "ai.sutradhar.desktop",
+      forceRefresh: true,
+    })
+
+    expect(bridgeCalls.length).toBe(1)
+    expect(bridgeCalls[0].token).toBe("tk_0cd131cffe37fe13ca")
+    expect(bridgeCalls[0].fallbackTokens).toEqual(["tk_f1b48a25accc5835f9"])
+    expect(ad?.advertiser).toBe("BridgeSponsor")
+    ad?.trackImpression()
+    expect(beaconCalls.length).toBe(1)
+    expect(beaconCalls[0].url).toContain("https://serve.adviverse.com/imp?rid=req_bridge_1")
+    expect(beaconCalls[0].origin).toBe("https://sutradhar-portal.vercel.app")
+  })
 })

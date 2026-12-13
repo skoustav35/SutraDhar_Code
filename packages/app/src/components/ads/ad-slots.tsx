@@ -1,26 +1,39 @@
-import { createEffect, createSignal, onCleanup, Show, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, Show, type Accessor } from "solid-js"
 import { useSutradharEntitlement } from "@/context/entitlement"
 import { usePlatform } from "@/context/platform"
 import {
   fetchDisplayAd,
+  normalizeAppPageOrigin,
   observeAdViewability,
   openAdExternal,
   type DisplayAdCreative,
 } from "@/services/adviverse/client"
 import type { ChatTurnText } from "@/services/adviverse/keyword-sanitizer"
+import {
+  advanceActiveRotationClock,
+  DEFAULT_AD_ROTATION_INTERVAL_MS,
+  ensureGlobalPromptTypingListener,
+  isAdActivityActiveNow,
+  notifyAdUserTyping,
+  setAdAgentWorking,
+  setAdSessionWorking,
+  subscribeAdActivityStart,
+} from "./ad-activity"
 import "./ad-slots.css"
+
+export { notifyAdUserTyping, setAdAgentWorking, setAdSessionWorking }
 
 /**
  * Strictly enforce ONE ad slot visible in the window at a time.
- * - When the sidebar is open, SidebarAdCard displays the ad.
- * - When the sidebar is closed, ClosedSidebarAdDock automatically takes ownership
- *   so the ad is ALWAYS visible to Free users.
+ * - IDE explorer sidebar has priority=3 when active.
+ * - Left workspace sidebar has priority=2 when open.
+ * - ClosedSidebarAdDock has priority=1 and automatically takes over whenever
+ *   no higher-priority sidebar slot is visible.
  * - A fresh ad is requested every 60 seconds ONLY while the user is actively typing
- *   a prompt OR the agent is actively working — NEVER while the screen is idle.
+ *   a prompt OR any agent is actively working — NEVER while the screen is idle.
  */
-const AD_ROTATION_INTERVAL_MS = 60_000
-const TYPING_ACTIVE_WINDOW_MS = 12_000
 const FLOATING_AD_POS_KEY = "sutradhar.floating_ad_pos.v1"
+const INITIAL_RETRY_BACKOFF_MS = [8_000, 20_000, 45_000] as const
 
 type FloatingPos = { x: number; y: number }
 
@@ -29,7 +42,12 @@ function readSavedFloatingPos(): FloatingPos | null {
     const raw = globalThis.localStorage?.getItem(FLOATING_AD_POS_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<FloatingPos>
-    if (typeof parsed.x === "number" && Number.isFinite(parsed.x) && typeof parsed.y === "number" && Number.isFinite(parsed.y)) {
+    if (
+      typeof parsed.x === "number" &&
+      Number.isFinite(parsed.x) &&
+      typeof parsed.y === "number" &&
+      Number.isFinite(parsed.y)
+    ) {
       return { x: parsed.x, y: parsed.y }
     }
     return null
@@ -58,44 +76,110 @@ function clampFloatingPos(x: number, y: number, width: number, height: number): 
 }
 
 let nextAdSlotSeq = 1
-const [activeAdSlotOwner, setActiveAdSlotOwner] = createSignal<{ id: number; priority: number } | null>(null)
-const [sharedAdCreative, setSharedAdCreative] = createSignal<DisplayAdCreative | null>(null)
-const [agentWorkingSignal, setAgentWorkingSignal] = createSignal(false)
-let lastPromptTypingAt = 0
-let typingListenerAttached = false
-
-export function notifyAdUserTyping() {
-  lastPromptTypingAt = Date.now()
-}
-
-export function setAdAgentWorking(working: boolean) {
-  if (agentWorkingSignal() !== working) {
-    setAgentWorkingSignal(working)
-  }
-}
-
-function isUserActivelyTypingNow(): boolean {
-  return Date.now() - lastPromptTypingAt <= TYPING_ACTIVE_WINDOW_MS
-}
-
-function ensureGlobalPromptTypingListener() {
-  if (typingListenerAttached || typeof document === "undefined") return
-  typingListenerAttached = true
-  const onPromptActivity = (e: Event) => {
-    const target = e.target as HTMLElement | null
-    if (!target) return
-    const tag = target.tagName
-    if (
-      tag === "TEXTAREA" ||
-      tag === "INPUT" ||
-      target.isContentEditable ||
-      Boolean(target.closest?.('[data-component="prompt-input-v2"], [data-component="prompt-input"]'))
-    ) {
-      lastPromptTypingAt = Date.now()
+const [registeredAdSlots, setRegisteredAdSlots] = createSignal<Record<number, number>>({})
+const activeAdSlotOwnerId = createMemo<number | null>(() => {
+  const entries = Object.entries(registeredAdSlots())
+  if (entries.length === 0) return null
+  let bestId: number | null = null
+  let bestPriority = -Infinity
+  for (const [rawId, priority] of entries) {
+    const id = Number(rawId)
+    if (priority > bestPriority || (priority === bestPriority && (bestId === null || id > bestId))) {
+      bestPriority = priority
+      bestId = id
     }
   }
-  document.addEventListener("input", onPromptActivity, { capture: true, passive: true })
-  document.addEventListener("keydown", onPromptActivity, { capture: true, passive: true })
+  return bestId
+})
+
+const [sharedAdCreative, setSharedAdCreative] = createSignal<DisplayAdCreative | null>(null)
+const [useSdkFrameFallback, setUseSdkFrameFallback] = createSignal(false)
+const [sdkFrameFilled, setSdkFrameFilled] = createSignal(false)
+const [rotationSeq, setRotationSeq] = createSignal(0)
+
+function AdviverseSdkWebviewFrame(props: {
+  src: string
+  compact?: boolean
+  onOpenExternal: (url: string) => void
+  onStatus: (filled: boolean) => void
+}) {
+  let hostEl: HTMLDivElement | undefined
+
+  createEffect(() => {
+    const url = props.src
+    const host = hostEl
+    if (!host || !url) return
+
+    host.innerHTML = ""
+    const isDesktop =
+      typeof window !== "undefined" && (Boolean((window as any).adviverse?.openExternal) || Boolean((window as any).api))
+
+    if (isDesktop) {
+      const wv = document.createElement("webview") as HTMLElement & {
+        src: string
+        partition: string
+        allowpopups: boolean
+      }
+      wv.setAttribute("partition", "persist:adviverse-ads")
+      wv.setAttribute("allowpopups", "true")
+      wv.className = "sutradhar-ad-sdk-frame"
+      wv.style.width = "100%"
+      wv.style.height = props.compact ? "145px" : "200px"
+      wv.style.border = "0"
+      wv.style.background = "transparent"
+      wv.src = url
+
+      const handleExternal = (targetUrl?: string) => {
+        if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return
+        if (targetUrl.startsWith(url.split("?")[0])) return
+        props.onOpenExternal(targetUrl)
+      }
+
+      const onWillNavigate = (e: Event & { url?: string }) => {
+        if (e.url && !e.url.startsWith(url.split("?")[0])) {
+          e.preventDefault()
+          handleExternal(e.url)
+        }
+      }
+      const onNewWindow = (e: Event & { url?: string }) => {
+        e.preventDefault()
+        handleExternal(e.url)
+      }
+      const onDidFinishLoad = () => {
+        props.onStatus(true)
+      }
+
+      wv.addEventListener("will-navigate", onWillNavigate as EventListener)
+      wv.addEventListener("new-window", onNewWindow as EventListener)
+      wv.addEventListener("did-finish-load", onDidFinishLoad)
+      host.appendChild(wv)
+
+      onCleanup(() => {
+        wv.removeEventListener("will-navigate", onWillNavigate as EventListener)
+        wv.removeEventListener("new-window", onNewWindow as EventListener)
+        wv.removeEventListener("did-finish-load", onDidFinishLoad)
+        host.innerHTML = ""
+      })
+      return
+    }
+
+    const iframe = document.createElement("iframe")
+    iframe.src = url
+    iframe.className = "sutradhar-ad-sdk-frame"
+    iframe.sandbox.add("allow-scripts", "allow-same-origin", "allow-popups", "allow-popups-to-escape-sandbox")
+    iframe.style.width = "100%"
+    iframe.style.height = props.compact ? "145px" : "200px"
+    iframe.style.border = "0"
+    iframe.style.background = "transparent"
+    iframe.onload = () => props.onStatus(true)
+    host.appendChild(iframe)
+
+    onCleanup(() => {
+      host.innerHTML = ""
+    })
+  })
+
+  return <div ref={hostEl} class="sutradhar-ad-sdk-frame-host" />
 }
 
 function AdPlacementCard(props: {
@@ -189,85 +273,156 @@ function AdPlacementCard(props: {
 
   const isVisible = () => (props.opened ? props.opened() : true)
 
-  // Claim single-slot ownership while visible (sidebar has priority=2 over closed-sidebar dock priority=1).
+  // Deterministic reactive registration so strictly ONE visible slot owns rendering at a time.
   createEffect(() => {
     const wantsSlot = entitlement.shouldShowAds() && isVisible()
-    const currentOwner = activeAdSlotOwner()
-    if (wantsSlot) {
-      if (!currentOwner || currentOwner.id === slotId || props.priority > currentOwner.priority) {
-        if (currentOwner?.id !== slotId) {
-          setActiveAdSlotOwner({ id: slotId, priority: props.priority })
-        }
+    setRegisteredAdSlots((prev) => {
+      const exists = Object.prototype.hasOwnProperty.call(prev, slotId)
+      if (wantsSlot) {
+        if (exists && prev[slotId] === props.priority) return prev
+        return { ...prev, [slotId]: props.priority }
       }
-    } else if (currentOwner?.id === slotId) {
-      setActiveAdSlotOwner(null)
-    }
+      if (!exists) return prev
+      const next = { ...prev }
+      delete next[slotId]
+      return next
+    })
   })
 
   onCleanup(() => {
-    if (activeAdSlotOwner()?.id === slotId) {
-      setActiveAdSlotOwner(null)
-    }
+    setRegisteredAdSlots((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, slotId)) return prev
+      const next = { ...prev }
+      delete next[slotId]
+      return next
+    })
   })
 
-  const isOwner = () => activeAdSlotOwner()?.id === slotId
+  const isOwner = () => activeAdSlotOwnerId() === slotId
 
   createEffect(() => {
     const active = entitlement.shouldShowAds() && isVisible() && isOwner()
     const cfg = entitlement.adConfig()
-    const tag = cfg.placements.sidebarTag
+    const tag = cfg.placements.sidebarTag || cfg.placements.thinkingTag || cfg.placements.postAnswerTag
     if (!active || !tag) {
       return
     }
 
+    const fallbackTokens = [cfg.placements.thinkingTag, cfg.placements.postAnswerTag].filter(
+      (candidate): candidate is string => Boolean(candidate && candidate.trim() && candidate.trim() !== tag.trim()),
+    )
+    const refreshIntervalMs = Math.max(
+      DEFAULT_AD_ROTATION_INTERVAL_MS,
+      cfg.behavior.refreshIntervalMs || DEFAULT_AD_ROTATION_INTERVAL_MS,
+    )
+
     let cancelled = false
     let activeElapsedMs = 0
     let fetching = false
+    let initialRetries = 0
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+
+    const clearRetryTimer = () => {
+      if (retryTimer) {
+        clearTimeout(retryTimer)
+        retryTimer = undefined
+      }
+    }
 
     const load = (forceRefresh: boolean) => {
-      if (fetching) return
+      if (fetching || cancelled) return
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return
       fetching = true
+      clearRetryTimer()
+
+      const prevCreativeId = forceRefresh ? sharedAdCreative()?.creativeId : undefined
       void fetchDisplayAd({
         token: tag,
+        fallbackTokens,
         width: 300,
         height: 250,
         sizes: "300x250,280x250,250x250,320x100,320x50",
         appDomain: cfg.appDomain,
         bundleId: cfg.bundleId,
         serveBaseUrl: cfg.serveBaseUrl,
+        excludeCreativeId: prevCreativeId,
         forceRefresh,
       })
         .then((next) => {
-          if (!cancelled && next) setSharedAdCreative(next)
+          if (cancelled) return
+          if (next) {
+            setSharedAdCreative(next)
+            setUseSdkFrameFallback(false)
+            initialRetries = 0
+            return
+          }
+          // Direct API returned 204/unfilled: activate verified-origin sdk.js fallback frame
+          // on appDomain AND schedule gentle initial-fill retry if we still have no API creative.
+          if (cfg.appDomain) {
+            setUseSdkFrameFallback(true)
+            if (forceRefresh) {
+              setRotationSeq((n) => n + 1)
+            }
+          }
+          if (!sharedAdCreative() && initialRetries < INITIAL_RETRY_BACKOFF_MS.length) {
+            const delay = INITIAL_RETRY_BACKOFF_MS[initialRetries++]
+            retryTimer = setTimeout(() => {
+              if (!cancelled && !sharedAdCreative()) load(true)
+            }, delay)
+          }
         })
         .finally(() => {
           fetching = false
         })
     }
 
-    // Ensure an ad is immediately displayed on mount if none is loaded yet.
+    // Ensure an ad is immediately requested on mount if none is loaded yet.
     if (!sharedAdCreative()) {
       load(false)
     }
 
-    // Request a new ad every 1 minute ONLY while the user is typing a prompt OR the agent is working.
-    // When the screen is idle, the accumulator stays paused and ZERO ad requests fire.
+    // If the slot is still unfilled when the user starts typing or an agent starts working, retry immediately.
+    const unsubActivity = subscribeAdActivityStart(() => {
+      if (!cancelled && !sharedAdCreative()) {
+        load(true)
+      }
+    })
+
+    // Request a fresh ad every 1 minute ONLY while the user is typing a prompt OR any agent is working.
+    // While idle, the accumulator stays paused and ZERO ad requests fire.
     const tick = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
-      const activeNow = isUserActivelyTypingNow() || agentWorkingSignal()
-      if (!activeNow) return
-      activeElapsedMs += 1_000
-      if (activeElapsedMs >= AD_ROTATION_INTERVAL_MS) {
-        activeElapsedMs = 0
+      const visibleNow = typeof document === "undefined" || document.visibilityState !== "hidden"
+      const step = advanceActiveRotationClock({
+        intervalMs: refreshIntervalMs,
+        stepMs: 1_000,
+        isVisible: visibleNow,
+        isActive: isAdActivityActiveNow(),
+        elapsedMs: activeElapsedMs,
+      })
+      activeElapsedMs = step.nextElapsedMs
+      if (step.shouldRotate) {
         load(true)
       }
     }, 1_000)
 
     onCleanup(() => {
       cancelled = true
+      clearRetryTimer()
       clearInterval(tick)
+      unsubActivity()
     })
+  })
+
+  // Listen for sdk-frame status postMessages from verified-origin /ad-slot fallback
+  createEffect(() => {
+    if (typeof window === "undefined") return
+    const onMessage = (event: MessageEvent) => {
+      if (event?.data && typeof event.data === "object" && event.data.type === "adviverse:status") {
+        setSdkFrameFilled(Boolean(event.data.filled))
+      }
+    }
+    window.addEventListener("message", onMessage)
+    onCleanup(() => window.removeEventListener("message", onMessage))
   })
 
   // Reactive DOM ref ensures /imp, /viewable (measurable), and MRC /viewable (viewable)
@@ -290,6 +445,10 @@ function AdPlacementCard(props: {
     openAdExternal(current.url, platform.openExternalDirect ?? platform.openExternal)
   }
 
+  const openExternal = (url: string) => {
+    openAdExternal(url, platform.openExternalDirect ?? platform.openExternal)
+  }
+
   const openUpgrade = (e: MouseEvent) => {
     e.stopPropagation()
     if (Date.now() < suppressClickUntil) return
@@ -308,95 +467,144 @@ function AdPlacementCard(props: {
     }
   }
 
+  const sdkFrameUrl = createMemo(() => {
+    const cfg = entitlement.adConfig()
+    const tag = cfg.placements.sidebarTag || cfg.placements.thinkingTag || cfg.placements.postAnswerTag
+    if (!tag || !cfg.appDomain) return ""
+    const origin = normalizeAppPageOrigin(cfg.appDomain)
+    const q = new URLSearchParams({
+      tag,
+      w: props.compact ? "240" : "280",
+      h: props.compact ? "145" : "200",
+      serveBase: cfg.serveBaseUrl,
+      rot: String(rotationSeq()),
+    })
+    return `${origin}/ad-slot?${q.toString()}`
+  })
+
+  const hasRenderableAd = () => Boolean(sharedAdCreative()) || (useSdkFrameFallback() && Boolean(sdkFrameUrl()))
+
   return (
-    <Show when={entitlement.shouldShowAds() && isVisible() && isOwner() && sharedAdCreative()}>
-      {(current) => (
+    <Show when={entitlement.shouldShowAds() && isVisible() && isOwner() && hasRenderableAd()}>
+      <div
+        ref={setRootEl}
+        class={props.variant === "floating" ? "sutradhar-ad-sidebar sutradhar-ad-floating-dock" : "sutradhar-ad-sidebar"}
+        style={floatingStyle()}
+        data-compact={props.compact ? "true" : undefined}
+        data-dragging={dragging() ? "true" : undefined}
+        data-format={sharedAdCreative()?.format ?? "sdk-frame"}
+        data-sdk-filled={sdkFrameFilled() ? "true" : undefined}
+        data-component={props.variant === "floating" ? "adviverse-floating-ad" : "adviverse-sidebar-ad"}
+        onPointerDown={props.variant === "floating" ? startFloatingDrag : undefined}
+      >
         <div
-          ref={setRootEl}
-          class={props.variant === "floating" ? "sutradhar-ad-sidebar sutradhar-ad-floating-dock" : "sutradhar-ad-sidebar"}
-          style={floatingStyle()}
-          data-compact={props.compact ? "true" : undefined}
-          data-dragging={dragging() ? "true" : undefined}
-          data-format={current().format}
-          data-component={props.variant === "floating" ? "adviverse-floating-ad" : "adviverse-sidebar-ad"}
-          onPointerDown={props.variant === "floating" ? startFloatingDrag : undefined}
+          class="sutradhar-ad-sidebar__top"
+          title={props.variant === "floating" ? "Drag to move · Double-click to reset" : undefined}
+          onDblClick={props.variant === "floating" ? resetFloatingPos : undefined}
         >
-          <div
-            class="sutradhar-ad-sidebar__top"
-            title={props.variant === "floating" ? "Drag to move · Double-click to reset" : undefined}
-            onDblClick={props.variant === "floating" ? resetFloatingPos : undefined}
-          >
-            <Show when={props.variant === "floating"}>
-              <span class="sutradhar-ad-drag-grip" aria-hidden="true">
-                <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor">
-                  <circle cx="2.5" cy="2.5" r="1.1" />
-                  <circle cx="7.5" cy="2.5" r="1.1" />
-                  <circle cx="2.5" cy="6" r="1.1" />
-                  <circle cx="7.5" cy="6" r="1.1" />
-                  <circle cx="2.5" cy="9.5" r="1.1" />
-                  <circle cx="7.5" cy="9.5" r="1.1" />
-                </svg>
-              </span>
-            </Show>
-            <span class="sutradhar-ad-badge">{current().label || "Ad"}</span>
-            <Show when={current().advertiser}>
-              <span class="sutradhar-ad-brand">{current().advertiser}</span>
-            </Show>
-            <button type="button" class="sutradhar-ad-pro-link" onClick={openUpgrade}>
-              Ad-free · Pro
-            </button>
-          </div>
-          <Show
-            when={current().format === "banner" && current().assetUrl}
-            fallback={
-              <button
-                type="button"
-                class="sutradhar-ad-sidebar__body"
-                onClick={openClick}
-                title={current().title || current().advertiser}
-              >
-                <Show when={current().assetUrl}>
-                  <img
-                    src={current().assetUrl}
-                    alt={current().advertiser || "Sponsored advertisement"}
-                    class="sutradhar-ad-sidebar__banner-img"
-                    width={current().width || 300}
-                    height={current().height || 250}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </Show>
-                <Show when={current().title}>
-                  <span class="sutradhar-ad-sidebar__title">{current().title}</span>
-                </Show>
-                <Show when={current().body}>
-                  <span class="sutradhar-ad-sidebar__desc">{current().body}</span>
-                </Show>
-                <Show when={current().cta}>
-                  <span class="sutradhar-ad-cta">{current().cta} ↗</span>
-                </Show>
-              </button>
-            }
-          >
-            <button
-              type="button"
-              class="sutradhar-ad-sidebar__banner-btn"
-              onClick={openClick}
-              title={current().why || current().advertiser}
-            >
-              <img
-                src={current().assetUrl}
-                alt={current().advertiser || "Sponsored advertisement"}
-                class="sutradhar-ad-sidebar__banner-img"
-                width={current().width || 300}
-                height={current().height || 250}
-                loading="lazy"
-                decoding="async"
-              />
-            </button>
+          <Show when={props.variant === "floating"}>
+            <span class="sutradhar-ad-drag-grip" aria-hidden="true">
+              <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor">
+                <circle cx="2.5" cy="2.5" r="1.1" />
+                <circle cx="7.5" cy="2.5" r="1.1" />
+                <circle cx="2.5" cy="6" r="1.1" />
+                <circle cx="7.5" cy="6" r="1.1" />
+                <circle cx="2.5" cy="9.5" r="1.1" />
+                <circle cx="7.5" cy="9.5" r="1.1" />
+              </svg>
+            </span>
           </Show>
+          <span class="sutradhar-ad-badge">{sharedAdCreative()?.label || "Ad"}</span>
+          <Show when={sharedAdCreative()?.advertiser}>
+            <span class="sutradhar-ad-brand">{sharedAdCreative()?.advertiser}</span>
+          </Show>
+          <button type="button" class="sutradhar-ad-pro-link" onClick={openUpgrade}>
+            Ad-free · Pro
+          </button>
         </div>
-      )}
+
+        <Show
+          when={sharedAdCreative()}
+          fallback={
+            <AdviverseSdkWebviewFrame
+              src={sdkFrameUrl()}
+              compact={props.compact}
+              onOpenExternal={openExternal}
+              onStatus={setSdkFrameFilled}
+            />
+          }
+        >
+          {(current) => (
+            <Show
+              when={current().format === "html" && current().html}
+              fallback={
+                <Show
+                  when={current().format === "banner" && current().assetUrl}
+                  fallback={
+                    <button
+                      type="button"
+                      class="sutradhar-ad-sidebar__body"
+                      onClick={openClick}
+                      title={current().title || current().advertiser}
+                    >
+                      <Show when={current().assetUrl}>
+                        <img
+                          src={current().assetUrl}
+                          alt={current().advertiser || "Sponsored advertisement"}
+                          class="sutradhar-ad-sidebar__banner-img"
+                          width={current().width || 300}
+                          height={current().height || 250}
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      </Show>
+                      <Show when={current().title}>
+                        <span class="sutradhar-ad-sidebar__title">{current().title}</span>
+                      </Show>
+                      <Show when={current().body}>
+                        <span class="sutradhar-ad-sidebar__desc">{current().body}</span>
+                      </Show>
+                      <Show when={current().cta}>
+                        <span class="sutradhar-ad-cta">{current().cta} ↗</span>
+                      </Show>
+                    </button>
+                  }
+                >
+                  <button
+                    type="button"
+                    class="sutradhar-ad-sidebar__banner-btn"
+                    onClick={openClick}
+                    title={current().why || current().advertiser}
+                  >
+                    <img
+                      src={current().assetUrl}
+                      alt={current().advertiser || "Sponsored advertisement"}
+                      class="sutradhar-ad-sidebar__banner-img"
+                      width={current().width || 300}
+                      height={current().height || 250}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  </button>
+                </Show>
+              }
+            >
+              <iframe
+                srcdoc={current().html}
+                title={current().advertiser || "Sponsored advertisement"}
+                sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+                class="sutradhar-ad-sdk-frame"
+                style={{
+                  width: "100%",
+                  height: props.compact ? "145px" : "200px",
+                  border: "0",
+                  background: "transparent",
+                }}
+              />
+            </Show>
+          )}
+        </Show>
+      </div>
     </Show>
   )
 }
@@ -405,15 +613,15 @@ function AdPlacementCard(props: {
  * Left Sidebar Display Placement (real Adviverse creatives only).
  * Free users cannot dismiss or hide ads — only Sutradhar Pro subscribers get an ad-free workspace.
  */
-export function SidebarAdCard(props: { opened?: Accessor<boolean>; compact?: boolean }) {
-  return <AdPlacementCard opened={props.opened} compact={props.compact} priority={2} variant="sidebar" />
+export function SidebarAdCard(props: { opened?: Accessor<boolean>; compact?: boolean; priority?: number }) {
+  return <AdPlacementCard opened={props.opened} compact={props.compact} priority={props.priority ?? 2} variant="sidebar" />
 }
 
 /**
  * Dedicated, structurally separated bottom compartment of the sidebar strictly for showing ads.
  * Cleanly isolated from the scrollable filetree / workspaces area above, and completely omitted for Pro users.
  */
-export function SidebarAdCompartment(props: { opened?: Accessor<boolean>; compact?: boolean }) {
+export function SidebarAdCompartment(props: { opened?: Accessor<boolean>; compact?: boolean; priority?: number }) {
   const entitlement = useSutradharEntitlement()
   return (
     <Show when={entitlement.shouldShowAds()}>
@@ -426,7 +634,7 @@ export function SidebarAdCompartment(props: { opened?: Accessor<boolean>; compac
           <span class="sutradhar-sidebar-ad-compartment__dot" />
           <span>Sponsored Space</span>
         </div>
-        <SidebarAdCard opened={props.opened} compact={props.compact} />
+        <SidebarAdCard opened={props.opened} compact={props.compact} priority={props.priority} />
       </section>
     </Show>
   )

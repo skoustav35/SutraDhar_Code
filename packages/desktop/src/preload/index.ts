@@ -256,4 +256,6 @@ const api: ElectronAPI = {
 contextBridge.exposeInMainWorld("api", api)
 contextBridge.exposeInMainWorld("adviverse", {
   openExternal: (url: string) => ipcRenderer.invoke("adviverse:openExternal", url),
+  fetchDisplayAd: (req: unknown) => ipcRenderer.invoke("adviverse:fetchDisplayAd", req),
+  beacon: (url: string, refererOrigin?: string) => ipcRenderer.invoke("adviverse:beacon", url, refererOrigin),
 })

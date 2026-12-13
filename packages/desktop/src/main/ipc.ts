@@ -7,6 +7,7 @@ import type { DesktopMenuAction } from "@sutradhar/app/desktop-menu"
 import { parseDesktopNativeBundle, type DesktopNativeBundle } from "@sutradhar/app/i18n/desktop-native"
 
 import type { FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
+import { fetchAdviverseDisplayAd, sendAdviverseBeacon, type AdviverseMainFetchRequest } from "./adviverse-service"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 import { setForceFocus } from "./debug"
 import { assertAttachmentBudget, createPickedFileAuthorizations } from "./attachment-picker"
@@ -143,7 +144,7 @@ export function registerIpcHandlers(deps: Deps) {
     event.sender.once("destroyed", () => updaterSubscriptions.delete(id))
   })
   ipcMain.handle("updater-unsubscribe", (event) => updaterSubscriptions.delete(event.sender.id))
-  ipcMain.handle("updater-check", () => deps.updater.check())
+  ipcMain.handle("updater-check", () => deps.updater.check({ force: true }))
   ipcMain.handle("updater-install", () => deps.updater.install())
   ipcMain.handle("set-background-color", (_event: IpcMainInvokeEvent, color: string) => deps.setBackgroundColor(color))
   ipcMain.handle("export-debug-logs", () => deps.exportDebugLogs())
@@ -355,6 +356,18 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("adviverse:openExternal", (_event: IpcMainInvokeEvent, url: unknown) => {
     if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return undefined
     return shell.openExternal(url)
+  })
+
+  ipcMain.handle("adviverse:fetchDisplayAd", (_event: IpcMainInvokeEvent, req: unknown) => {
+    if (!req || typeof req !== "object") {
+      return { ok: false, status: 400, noFillReason: "invalid_request", attempts: [] }
+    }
+    return fetchAdviverseDisplayAd(req as AdviverseMainFetchRequest)
+  })
+
+  ipcMain.handle("adviverse:beacon", (_event: IpcMainInvokeEvent, url: unknown, refererOrigin?: unknown) => {
+    if (typeof url !== "string") return false
+    return sendAdviverseBeacon(url, typeof refererOrigin === "string" ? refererOrigin : undefined)
   })
 
   ipcMain.handle("inbuilt-browser-clear-data", () => clearInbuiltBrowserData())

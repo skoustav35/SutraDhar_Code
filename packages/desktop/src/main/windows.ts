@@ -229,7 +229,6 @@ export function createMainWindow(id: string = randomUUID()) {
   win.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {
     const { requestHeaders } = details
     applyAdviverseRequestHeaders(details.url, requestHeaders)
-    upsertKeyValue(requestHeaders, "Access-Control-Allow-Origin", ["*"])
     callback({ requestHeaders })
   })
 

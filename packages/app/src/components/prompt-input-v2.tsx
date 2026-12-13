@@ -11,6 +11,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { formatAgentLabel, getAgentMeta } from "@/utils/premade-agents"
 import { ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
 import { DialogSelectModelUnpaidV2 } from "@/components/dialog-select-model-unpaid-v2"
+import { notifyAdUserTyping } from "@/components/ads/ad-activity"
 import type { PromptInputProps } from "@/components/prompt-input/contracts"
 import { normalizePromptHistoryEntry, promptLength, type PromptHistoryComment } from "@/components/prompt-input/history"
 import { createPersistedPromptInputHistory } from "@/components/prompt-input/history-store"
@@ -399,6 +400,17 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
     },
     onEditor(element) {
       editor = element as HTMLDivElement
+      const onTyping = () => notifyAdUserTyping()
+      editor.addEventListener("input", onTyping, { passive: true })
+      editor.addEventListener("keydown", onTyping, { passive: true })
+      editor.addEventListener("compositionupdate", onTyping, { passive: true })
+      editor.addEventListener("paste", onTyping, { passive: true })
+      onCleanup(() => {
+        editor?.removeEventListener("input", onTyping)
+        editor?.removeEventListener("keydown", onTyping)
+        editor?.removeEventListener("compositionupdate", onTyping)
+        editor?.removeEventListener("paste", onTyping)
+      })
       props.ref?.(editor)
     },
     hasExtraContent: () => skills.selected().length > 0,

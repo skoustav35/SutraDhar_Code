@@ -44,7 +44,7 @@ export default function NewLayout(props: ParentProps) {
         </main>
         <InbuiltBrowserPanel />
       </div>
-      <ClosedSidebarAdDock visible={() => !layout.sidebar.opened()} />
+      <ClosedSidebarAdDock visible={() => true} />
       {import.meta.env.DEV && state.debugTools && <DebugBar inline />}
       <ToastRegion v2 />
       <DeepWikiStudio />

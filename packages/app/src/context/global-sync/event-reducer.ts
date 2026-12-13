@@ -16,6 +16,7 @@ import { trimSessions } from "./session-trim"
 import { dropSessionCaches } from "./session-cache"
 import { diffs as list, message as clean } from "@/utils/diffs"
 import { messageKey } from "@/utils/session-message"
+import { setAdSessionWorking } from "@/components/ads/ad-activity"
 import { scheduleSutradharCloudSync } from "../sutradhar-cloud-sync"
 
 const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
@@ -270,6 +271,7 @@ export function applyDirectoryEvent(input: {
     case "session.status": {
       const props = event.properties as { sessionID: string; status: SessionStatus }
       input.setStore("session_status", props.sessionID, reconcile(props.status))
+      setAdSessionWorking(props.sessionID, Boolean(props.status && props.status.type !== "idle"))
       if (props.status?.type === "idle") {
         scheduleSutradharCloudSync(props.sessionID, input.directory, input.store, true)
       }
@@ -280,6 +282,7 @@ export function applyDirectoryEvent(input: {
       const props = event.properties as { sessionID?: string }
       if (props?.sessionID) {
         input.setStore("session_status", props.sessionID, { type: "idle" })
+        setAdSessionWorking(props.sessionID, false)
         scheduleSutradharCloudSync(props.sessionID, input.directory, input.store, true)
       }
       break
