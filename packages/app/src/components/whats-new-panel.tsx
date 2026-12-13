@@ -95,7 +95,7 @@ export const WhatsNewContent: Component<{ compact?: boolean }> = (props) => {
   const payload = () => whatsNew.data()
   const updaterState = () => platform.updater?.state()
   const updateLocked = () => isAppUpdateRequired(updaterState())
-  const currentVersion = () => payload()?.currentVersion || platform.version || "1.0.0"
+  const currentVersion = () => payload()?.currentVersion || platform.version || "1.0.1"
   const latestVersion = () => payload()?.latestVersion || currentVersion()
   const hasUpdate = () => Boolean(payload()?.hasUpdate || updateLocked())
 

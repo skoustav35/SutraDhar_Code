@@ -16,6 +16,7 @@ import { nativeT } from "./native-translations"
 import { createWindowRegistry } from "./window-registry"
 import { safeWindowURL } from "./window-state"
 import { resolveExternalURL, resolveLocalFilePath } from "./external-url"
+import { applyAdviverseRequestHeaders, applyAdviverseResponseHeaders } from "./adviverse-headers"
 import {
   clearInbuiltBrowserData,
   ensureInbuiltBrowserSession,
@@ -227,6 +228,7 @@ export function createMainWindow(id: string = randomUUID()) {
 
   win.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {
     const { requestHeaders } = details
+    applyAdviverseRequestHeaders(details.url, requestHeaders)
     upsertKeyValue(requestHeaders, "Access-Control-Allow-Origin", ["*"])
     callback({ requestHeaders })
   })
@@ -234,6 +236,7 @@ export function createMainWindow(id: string = randomUUID()) {
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const { responseHeaders = {} } = details
     addRendererHeaders(details.url, responseHeaders)
+    applyAdviverseResponseHeaders(details.url, responseHeaders)
     callback({ responseHeaders })
   })
 

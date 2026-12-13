@@ -140,7 +140,7 @@ export const studioHandlers = HttpApiBuilder.group(InstanceHttpApi, "studio", (h
       const release = yield* Effect.promise(() =>
         fetchAdminReleaseNotes(ctx.query.force === "true").catch(() => undefined),
       )
-      const currentVersion = (ctx.query.currentVersion || InstallationVersion || "1.0.0").trim()
+      const currentVersion = (ctx.query.currentVersion || InstallationVersion || "1.0.1").trim()
       const latestVersion = release?.version ?? currentVersion
       return {
         ok: Boolean(release),

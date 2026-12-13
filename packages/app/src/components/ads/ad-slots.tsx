@@ -233,7 +233,6 @@ function AdPlacementCard(props: {
         width: 300,
         height: 250,
         sizes: "300x250,280x250,250x250,320x100,320x50",
-        client: cfg.appDomain ? "web" : undefined,
         appDomain: cfg.appDomain,
         bundleId: cfg.bundleId,
         serveBaseUrl: cfg.serveBaseUrl,

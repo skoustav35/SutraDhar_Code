@@ -203,7 +203,7 @@ export async function checkAndApplyAdminGradleUpdate(input: {
     return { updated: false }
   }
 
-  const localGradle = (input.currentVersion || app.getVersion() || "1.0.0").trim()
+  const localGradle = (input.currentVersion || app.getVersion() || "1.0.1").trim()
   const release = await fetchLatestAdminGradleRelease(input.adminBaseUrl)
   if (!release) return { updated: false }
 

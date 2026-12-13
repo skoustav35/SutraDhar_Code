@@ -30,7 +30,7 @@ export function setupAutoUpdater(stop: () => Promise<void>) {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
 
-  const currentVersion = (app.getVersion() || "1.0.0").trim()
+  const currentVersion = (app.getVersion() || "1.0.1").trim()
   const hasElectronFeed = UPDATER_ENABLED && existsSync(join(process.resourcesPath ?? "", "app-update.yml"))
 
   logger.log("auto updater configured", {
