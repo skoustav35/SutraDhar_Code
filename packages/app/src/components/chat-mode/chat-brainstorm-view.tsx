@@ -2,6 +2,7 @@ import { For } from "solid-js"
 import { useNavigate } from "@solidjs/router"
 import { base64Encode } from "@sutradhar/core/util/encode"
 import { Icon, type IconProps } from "@sutradhar/ui/icon"
+import { SutradharHandDrawnLogo } from "@/components/sutradhar-logo"
 import { useLayout } from "@/context/layout"
 import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
@@ -55,35 +56,36 @@ export function ChatBrainstormEmpty(props: { onPick: (promptText: string) => voi
   const layout = useLayout()
 
   return (
-    <div class="sutradhar-mode-enter mx-auto flex w-full max-w-[840px] flex-col justify-center gap-4 px-4 sm:px-6 min-h-0">
+    <div class="sutradhar-mode-enter mx-auto flex w-full max-w-[860px] flex-col justify-center gap-4 px-4 sm:px-6 min-h-0">
       <div
         data-slot="chat-hero-card"
-        class="relative overflow-hidden rounded-[24px] border border-v2-border-border-base bg-white/90 px-6 py-5 shadow-[0_2px_6px_rgba(15,42,74,0.05),0_16px_38px_-12px_rgba(15,42,74,0.13),inset_0_1px_0_rgba(255,255,255,0.98)]"
+        class="relative overflow-hidden rounded-[22px] border border-v2-border-border-base bg-white px-6 py-6 shadow-[0_1px_3px_rgba(15,42,74,0.04),0_12px_30px_-14px_rgba(15,42,74,0.1)]"
       >
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute -top-12 right-8 h-36 w-64 rounded-full opacity-60 blur-3xl"
-          style={{
-            background: "radial-gradient(circle, rgba(37, 99, 235, 0.16), transparent 72%)",
-          }}
-        />
-        <div class="relative flex flex-wrap items-center justify-between gap-4">
-          <div class="min-w-0 flex-1 space-y-1.5">
-            <div class="inline-flex items-center gap-2 rounded-full border border-v2-border-border-base bg-v2-background-bg-layer-01/90 px-3 py-0.5 text-[11px] font-medium text-text-strong">
-              <span class="size-1.5 rounded-full bg-[#2563eb] shadow-[0_0_8px_rgba(37,99,235,0.55)]" />
-              <span>Pure Chat · Zero Local Tool Access</span>
+        <div class="relative z-10 flex flex-wrap items-center justify-between gap-4">
+          <div class="flex min-w-0 flex-1 items-start gap-4">
+            <div class="hidden sm:grid size-13 shrink-0 place-items-center rounded-2xl border border-v2-border-border-base bg-white/90 shadow-[0_6px_20px_-8px_rgba(37,99,235,0.22)]">
+              <SutradharHandDrawnLogo size={42} animated tone="cobalt" />
             </div>
-            <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] text-text-strong leading-tight">
-              Think &amp; Design Ideal Systems
-            </h2>
-            <p class="max-w-xl text-[13px] text-text-weak leading-relaxed">
-              Calm conversational workspace with no terminals or file edits. Explore architecture and clarity first.
-            </p>
+            <div class="min-w-0 flex-1 space-y-1.5">
+              <div class="inline-flex items-center gap-2 rounded-full border border-v2-border-border-base bg-white/85 px-3 py-0.5 text-[11px] font-medium text-text-strong">
+                <span class="size-1.5 rounded-full bg-[#2563eb] shadow-[0_0_8px_rgba(37,99,235,0.55)]" />
+                <span>Pure Chat · Zero Local Tool Access</span>
+              </div>
+              <h2
+                class="text-[23px] sm:text-[26px] font-semibold tracking-[-0.025em] text-text-strong leading-tight"
+                style={{ "font-family": '"Iowan Old Style", "Palatino Linotype", Georgia, serif' }}
+              >
+                Think &amp; Design Ideal Systems
+              </h2>
+              <p class="max-w-xl text-[13px] text-text-weak leading-relaxed">
+                Calm conversational workspace with no terminals or file edits. Explore architecture and clarity first.
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={() => layout.appMode.set("ide")}
-            class="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-full border border-v2-border-border-base bg-white px-4 text-[12px] font-medium text-text-strong shadow-[0_1px_2px_rgba(15,42,74,0.06)] transition-all duration-150 hover:bg-v2-background-bg-layer-01 hover:-translate-y-px cursor-pointer"
+            class="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-full border border-v2-border-border-base bg-white/95 px-4 text-[12px] font-medium text-text-strong shadow-[0_1px_2px_rgba(15,42,74,0.06)] transition-all duration-150 hover:bg-white hover:-translate-y-px cursor-pointer"
           >
             <Icon name="code" size="small" />
             <span>Open IDE</span>
@@ -98,7 +100,7 @@ export function ChatBrainstormEmpty(props: { onPick: (promptText: string) => voi
               type="button"
               onClick={() => props.onPick(item.prompt)}
               data-slot="chat-starter-card"
-              class="group flex min-h-[112px] flex-col justify-between gap-2.5 rounded-[20px] border border-v2-border-border-base bg-white/88 p-5 text-left shadow-[0_2px_5px_rgba(15,42,74,0.04),0_10px_26px_-10px_rgba(15,42,74,0.11),inset_0_1px_0_rgba(255,255,255,0.96)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:bg-white hover:border-v2-border-border-strong hover:shadow-[0_4px_10px_rgba(15,42,74,0.06),0_18px_36px_-12px_rgba(15,42,74,0.16)] cursor-pointer"
+              class="group flex min-h-[112px] flex-col justify-between gap-2.5 rounded-[20px] border border-v2-border-border-base bg-white/90 p-5 text-left shadow-[0_2px_5px_rgba(15,42,74,0.04),0_10px_26px_-10px_rgba(15,42,74,0.11),inset_0_1px_0_rgba(255,255,255,0.96)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:bg-white hover:border-v2-border-border-strong hover:shadow-[0_4px_10px_rgba(15,42,74,0.06),0_18px_36px_-12px_rgba(15,42,74,0.16)] cursor-pointer"
             >
               <div class="flex w-full items-center justify-between gap-2.5">
                 <div class="flex min-w-0 items-center gap-2.5">
@@ -155,22 +157,30 @@ export function ChatBrainstormHome() {
       <div
         data-slot="session-panel-frame"
         data-app-mode="chat"
-        class="sutradhar-mode-enter flex h-full min-h-0 flex-col items-center justify-center overflow-hidden rounded-[24px] border border-v2-border-border-base bg-v2-background-bg-base px-6 py-5 shadow-[var(--v2-elevation-raised)]"
+        class="sutradhar-mode-enter relative flex h-full min-h-0 flex-col items-center justify-center overflow-hidden rounded-[24px] border border-v2-border-border-base bg-v2-background-bg-base px-6 py-5 shadow-[var(--v2-elevation-raised)]"
       >
-        <div class="flex w-full max-w-[840px] flex-col gap-5 min-h-0">
-          <div class="relative overflow-hidden rounded-[24px] border border-v2-border-border-base bg-white/92 px-6 py-5 shadow-[0_2px_6px_rgba(15,42,74,0.05),0_16px_38px_-12px_rgba(15,42,74,0.13),inset_0_1px_0_rgba(255,255,255,0.98)]">
-            <div class="flex flex-wrap items-center justify-between gap-4">
-              <div class="min-w-0 flex-1 space-y-1.5">
-                <div class="inline-flex items-center gap-2 rounded-full border border-v2-border-border-base bg-v2-background-bg-layer-01/90 px-3 py-0.5 text-[11px] font-medium text-text-strong">
-                  <span class="size-1.5 rounded-full bg-[#2563eb] shadow-[0_0_8px_rgba(37,99,235,0.55)]" />
-                  <span>Sutradhar Pure Chat</span>
+        <div class="relative z-10 flex w-full max-w-[860px] flex-col gap-5 min-h-0">
+          <div class="relative overflow-hidden rounded-[22px] border border-v2-border-border-base bg-white px-6 py-6 shadow-[0_1px_3px_rgba(15,42,74,0.04),0_12px_30px_-14px_rgba(15,42,74,0.1)]">
+            <div class="relative z-10 flex flex-wrap items-center justify-between gap-4">
+              <div class="flex min-w-0 flex-1 items-start gap-4">
+                <div class="hidden sm:grid size-14 shrink-0 place-items-center rounded-2xl border border-v2-border-border-base bg-white/92 shadow-[0_8px_24px_-10px_rgba(37,99,235,0.24)]">
+                  <SutradharHandDrawnLogo size={46} animated tone="cobalt" />
                 </div>
-                <h1 class="text-[24px] sm:text-[26px] font-semibold text-text-strong tracking-[-0.03em] leading-tight">
-                  Think deeply. Design ideal systems.
-                </h1>
-                <p class="max-w-xl text-[13px] text-text-weak leading-relaxed">
-                  Calm conversational dashboard without file trees, terminals, or local tools.
-                </p>
+                <div class="min-w-0 flex-1 space-y-1.5">
+                  <div class="inline-flex items-center gap-2 rounded-full border border-v2-border-border-base bg-white/86 px-3 py-0.5 text-[11px] font-medium text-text-strong">
+                    <span class="size-1.5 rounded-full bg-[#2563eb] shadow-[0_0_8px_rgba(37,99,235,0.55)]" />
+                    <span>Sutradhar Pure Chat</span>
+                  </div>
+                  <h1
+                    class="text-[25px] sm:text-[28px] font-semibold text-text-strong tracking-[-0.025em] leading-tight"
+                    style={{ "font-family": '"Iowan Old Style", "Palatino Linotype", Georgia, serif' }}
+                  >
+                    Think deeply. Design ideal systems.
+                  </h1>
+                  <p class="max-w-xl text-[13px] text-text-weak leading-relaxed">
+                    Calm conversational dashboard without file trees, terminals, or local tools.
+                  </p>
+                </div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <button
@@ -184,7 +194,7 @@ export function ChatBrainstormHome() {
                 <button
                   type="button"
                   onClick={() => layout.appMode.set("agent")}
-                  class="inline-flex h-9 items-center rounded-full border border-v2-border-border-base bg-white px-3.5 text-[12px] font-medium text-text-weak shadow-2xs transition hover:text-text-strong cursor-pointer"
+                  class="inline-flex h-9 items-center rounded-full border border-v2-border-border-base bg-white/95 px-3.5 text-[12px] font-medium text-text-weak shadow-2xs transition hover:text-text-strong cursor-pointer"
                 >
                   Agent
                 </button>
@@ -198,7 +208,7 @@ export function ChatBrainstormHome() {
                 <button
                   type="button"
                   onClick={() => startChat(item.prompt)}
-                  class="group flex min-h-[118px] flex-col justify-between gap-2.5 rounded-[20px] border border-v2-border-border-base bg-white/88 p-5 text-left shadow-[0_2px_5px_rgba(15,42,74,0.04),0_10px_26px_-10px_rgba(15,42,74,0.11),inset_0_1px_0_rgba(255,255,255,0.96)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:bg-white hover:border-v2-border-border-strong hover:shadow-[0_4px_10px_rgba(15,42,74,0.06),0_18px_36px_-12px_rgba(15,42,74,0.16)] cursor-pointer"
+                  class="group flex min-h-[118px] flex-col justify-between gap-2.5 rounded-[20px] border border-v2-border-border-base bg-white/90 p-5 text-left shadow-[0_2px_5px_rgba(15,42,74,0.04),0_10px_26px_-10px_rgba(15,42,74,0.11),inset_0_1px_0_rgba(255,255,255,0.96)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:bg-white hover:border-v2-border-border-strong hover:shadow-[0_4px_10px_rgba(15,42,74,0.06),0_18px_36px_-12px_rgba(15,42,74,0.16)] cursor-pointer"
                 >
                   <div class="flex w-full items-center justify-between gap-2.5">
                     <div class="flex min-w-0 items-center gap-2.5">

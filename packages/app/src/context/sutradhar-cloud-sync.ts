@@ -7,7 +7,8 @@ export const SUTRADHAR_AUTOSYNC_STORAGE_KEY = "sutradhar_desktop_autosync_enable
 export const SUTRADHAR_DEVICE_SCHOLAR_KEY = "sutradhar_device_scholar_v1"
 export const SUTRADHAR_ADMIN_URL_KEY = "sutradhar_admin_url"
 export const SUTRADHAR_ADMIN_API_BASE = "https://sutradhar-admin.vercel.app"
-export const SUTRADHAR_PORTAL_BASE = "https://sutradhar-admin.vercel.app/portal"
+export const SUTRADHAR_PORTAL_BASE = "https://sutradhar-portal.vercel.app/portal"
+export const SUTRADHAR_CONNECT_URL = "https://sutradhar-portal.vercel.app/connect"
 const LOCAL_ADMIN_API_BASE = "http://127.0.0.1:3099"
 
 export interface SutradharStoredAuth {
@@ -18,6 +19,22 @@ export interface SutradharStoredAuth {
   idToken: string
   refreshToken: string
   authenticatedAt: number
+  expiresAt?: number
+}
+
+export function isValidSutradharIdToken(token?: string | null): boolean {
+  if (!token || typeof token !== "string") return false
+  const trimmed = token.trim()
+  if (!trimmed) return false
+  if (
+    trimmed === "sutradhar-managed" ||
+    trimmed === "sutradhar" ||
+    trimmed.startsWith("sutradhar_google_bridge_")
+  ) {
+    return false
+  }
+  const parts = trimmed.split(".")
+  return parts.length === 3 && parts.every((p) => p.length > 0)
 }
 
 export interface SutradharCloudSyncStats {
@@ -54,7 +71,10 @@ export function getStoredSutradharAuth(): SutradharStoredAuth | null {
     const raw = window.localStorage.getItem(SUTRADHAR_AUTH_STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as SutradharStoredAuth
-    if (!parsed?.uid || !parsed?.email) return null
+    if (!parsed?.uid || !parsed?.email || !isValidSutradharIdToken(parsed.idToken)) {
+      window.localStorage.removeItem(SUTRADHAR_AUTH_STORAGE_KEY)
+      return null
+    }
     return parsed
   } catch {
     return null

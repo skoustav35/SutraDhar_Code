@@ -9,18 +9,21 @@
 }
 
 [data-component="dialog-v2"]:has(.command-palette-v2) [data-slot="dialog-container"] {
-  width: min(calc(100vw - 32px), 672px);
+  width: min(calc(100vw - 32px), 676px);
   height: auto;
   min-height: min(300px, calc(100dvh - 48px));
   max-height: min(560px, calc(100dvh - 96px));
   margin-block-start: clamp(32px, 16vh, 160px);
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: 18px;
-  background: var(--v2-background-bg-layer-01);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--v2-background-bg-layer-01) 92%, transparent);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
   box-shadow:
-    0 24px 80px -20px rgb(0 0 0 / 28%),
-    0 8px 24px -12px rgb(0 0 0 / 18%),
-    inset 0 1px 0 var(--v2-alpha-light-10);
+    0 4px 12px rgb(12 34 64 / 10%),
+    0 28px 72px -16px rgb(12 34 64 / 30%),
+    0 0 0 1px var(--v2-border-border-base),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.92);
 }
 
 .command-palette-v2-body {

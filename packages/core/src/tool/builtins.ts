@@ -3,6 +3,11 @@ export * as BuiltInTools from "./builtins"
 import { makeLocationNode } from "../effect/app-node"
 import { Layer } from "effect"
 import { BashTool } from "./bash"
+import { BrowserControlTools } from "./browser"
+import { ComputerUseTools } from "./computer-use"
+import { MemoryRagTools } from "./memory-rag"
+import { PreinstalledPluginTools } from "./plugins"
+import { ToolRagTool } from "./tool-rag"
 import { ApplyPatchTool } from "./apply-patch"
 import { EditTool } from "./edit"
 import { GlobTool } from "./glob"
@@ -35,6 +40,11 @@ export const node = makeLocationNode({
   deps: [
     ApplyPatchTool.node,
     BashTool.node,
+    BrowserControlTools.node,
+    ComputerUseTools.node,
+    MemoryRagTools.node,
+    PreinstalledPluginTools.node,
+    ToolRagTool.node,
     EditTool.node,
     GlobTool.node,
     GrepTool.node,

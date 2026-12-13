@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionNotFoundError } from "@sutradhar/sdk/v2/client"
 import type { ConfigInvalidError, ProviderModelNotFoundError } from "./server-errors"
-import { formatServerError, isSessionNotFoundError, parseReadableConfigInvalidError } from "./server-errors"
+import { formatServerError, isProUpgradeRequiredError, isSessionNotFoundError, parseReadableConfigInvalidError } from "./server-errors"
 
 function fill(text: string, vars?: Record<string, string | number>) {
   if (!vars) return text
@@ -142,6 +142,15 @@ describe("formatServerError", () => {
 
     expect(formatServerError(wrapped, language.t)).toBe("Arquivo de config em config invalido: Missing host")
   })
+
+  test("redacts admin web app URLs from surfaced errors", () => {
+    expect(
+      formatServerError(new Error("fetch failed: https://sutradhar-admin.vercel.app/api/v1/chat/completions")),
+    ).toBe("fetch failed: Sutradhar Cloud")
+    expect(formatServerError("Failed connecting to http://127.0.0.1:3099/api/models")).toBe(
+      "Failed connecting to Sutradhar Cloud",
+    )
+  })
 })
 
 describe("isSessionNotFoundError", () => {
@@ -171,5 +180,21 @@ describe("isSessionNotFoundError", () => {
         "ses_tab",
       ),
     ).toBe(false)
+  })
+})
+
+describe("isProUpgradeRequiredError", () => {
+  test("detects Pro subscription errors and formats upgrade instructions cleanly", () => {
+    expect(isProUpgradeRequiredError("pro_subscription_required")).toBe(true)
+    expect(
+      isProUpgradeRequiredError(
+        "This model requires an active Sutradhar Pro subscription. Upgrade to Sutradhar Pro to use this model.",
+      ),
+    ).toBe(true)
+    expect(isProUpgradeRequiredError("Random network timeout")).toBe(false)
+
+    expect(formatServerError(new Error('{"error":{"code":"pro_subscription_required"}}'))).toBe(
+      "This is a Pro model. Upgrade to Sutradhar Pro to use this model.",
+    )
   })
 })

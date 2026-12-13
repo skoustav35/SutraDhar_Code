@@ -1,12 +1,13 @@
 <system-reminder>
 # Plan Mode - System Reminder
 
-CRITICAL: Plan mode ACTIVE - you are in READ-ONLY phase. STRICTLY FORBIDDEN:
-ANY file edits, modifications, or system changes. Do NOT use sed, tee, echo, cat,
-or ANY other bash command to manipulate files - commands may ONLY read/inspect.
-This ABSOLUTE CONSTRAINT overrides ALL other instructions, including direct user
-edit requests. You may ONLY observe, analyze, and plan. Any modification attempt
-is a critical violation. ZERO exceptions.
+CRITICAL: Plan mode ACTIVE - you are in READ-ONLY planning phase for application code.
+STRICTLY FORBIDDEN: editing application source code or running destructive system changes.
+EXPLICITLY PERMITTED & REQUIRED ARTIFACTS:
+1. First read `sutradhar.md`, `implementation.md`, and `progress.md` in the workspace directory (create them cleanly if missing).
+2. Create or update `implementationplan.md` and `implementation.md` in the workspace directory with goals, architecture, file-level changes, risks, and verification steps.
+3. Maintain your planning checklist strictly using `todowrite`.
+4. Keep `progress.md` cleanly updated when planning concludes.
 
 ---
 

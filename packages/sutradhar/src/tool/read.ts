@@ -9,6 +9,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { Instruction } from "../session/instruction"
 import { isPdfAttachment, sniffAttachmentMime } from "@/util/media"
+import { FileState } from "./file-state"
 
 const DEFAULT_READ_LIMIT = 2000
 const MAX_LINE_LENGTH = 2000
@@ -33,6 +34,12 @@ export const Parameters = Schema.Struct({
   limit: Schema.optional(NonNegativeInt).annotate({
     description: "The maximum number of lines to read (defaults to 2000)",
   }),
+  endLine: Schema.optional(NonNegativeInt).annotate({
+    description: "Optional 1-indexed inclusive end line to read up to (cannot be combined with tail)",
+  }),
+  tail: Schema.optional(NonNegativeInt).annotate({
+    description: "Optional number of lines to read from the end of the file (cannot be combined with offset or endLine)",
+  }),
 })
 
 type Display =
@@ -54,11 +61,20 @@ type Display =
       truncated: boolean
     }
 
+type FileInfo = {
+  path: string
+  bytes: number
+  totalLines?: number
+  lineEnding?: "crlf" | "lf" | "mixed" | "none"
+  bom?: boolean
+}
+
 type Metadata = {
   preview: string
   truncated: boolean
   loaded: string[]
   display?: Display
+  fileInfo?: FileInfo
 }
 
 export const ReadTool = Tool.define<
@@ -148,10 +164,11 @@ export const ReadTool = Tool.define<
       yield* fs.stream(filepath).pipe(
         Stream.map((bytes) => decoder.decode(bytes, { stream: true })),
         Stream.splitLines,
-        Stream.runForEach((text) =>
+        Stream.runForEach((rawText) =>
           Effect.gen(function* () {
             if (flags.done) return yield* new ReadStop()
             flags.count += 1
+            const text = flags.count === 1 && rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText
             if (flags.count <= start) return
 
             if (raw.length >= opts.limit) {
@@ -178,6 +195,56 @@ export const ReadTool = Tool.define<
 
       return { raw, count: flags.count, cut: flags.cut, more: flags.more, offset: opts.offset }
     })
+
+    const tailLines = Effect.fn("ReadTool.tailLines")(function* (filepath: string, tailCount: number) {
+      const windowSize = Math.max(0, Math.min(tailCount, DEFAULT_READ_LIMIT))
+      const raw: string[] = []
+      let count = 0
+
+      const decoder = new TextDecoder("utf-8")
+      yield* fs.stream(filepath).pipe(
+        Stream.map((bytes) => decoder.decode(bytes, { stream: true })),
+        Stream.splitLines,
+        Stream.runForEach((rawText) =>
+          Effect.sync(() => {
+            count += 1
+            if (windowSize === 0) return
+            const text = count === 1 && rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText
+            const line = text.length > MAX_LINE_LENGTH ? text.substring(0, MAX_LINE_LENGTH) + MAX_LINE_SUFFIX : text
+            raw.push(line)
+            if (raw.length > windowSize) raw.shift()
+          }),
+        ),
+      )
+
+      let cut = count > raw.length
+      let totalBytes = raw.reduce((acc, line, idx) => acc + Buffer.byteLength(line, "utf-8") + (idx > 0 ? 1 : 0), 0)
+      while (raw.length > 0 && totalBytes > MAX_BYTES) {
+        const removed = raw.shift()!
+        totalBytes -= Buffer.byteLength(removed, "utf-8") + (raw.length > 0 ? 1 : 0)
+        cut = true
+      }
+
+      const startLine = count === 0 ? 1 : Math.max(1, count - raw.length + 1)
+      return { raw, count, cut, more: false, offset: startLine }
+    })
+
+    const detectSampleDetails = (sample: Uint8Array): { bom: boolean; lineEnding: FileInfo["lineEnding"] } => {
+      const bom = sample.length >= 3 && sample[0] === 0xef && sample[1] === 0xbb && sample[2] === 0xbf
+      const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(sample)
+      const crlfMatches = text.match(/\r\n/g)?.length ?? 0
+      const allLfMatches = text.match(/\n/g)?.length ?? 0
+      const lfOnlyMatches = allLfMatches - crlfMatches
+      const lineEnding: FileInfo["lineEnding"] =
+        crlfMatches > 0 && lfOnlyMatches > 0
+          ? "mixed"
+          : crlfMatches > 0
+            ? "crlf"
+            : lfOnlyMatches > 0
+              ? "lf"
+              : "none"
+      return { bom, lineEnding }
+    }
 
     const isBinaryFile = (filepath: string, bytes: Uint8Array) => {
       const ext = path.extname(filepath).toLowerCase()
@@ -297,14 +364,17 @@ export const ReadTool = Tool.define<
         }
       }
 
+      const fileSize = Number(stat.size)
       const loaded = yield* instruction.resolve(ctx.messages, filepath, ctx.messageID)
-      const sample = yield* readSample(filepath, Number(stat.size), SAMPLE_BYTES)
+      const sample = yield* readSample(filepath, fileSize, SAMPLE_BYTES)
+      const sampleInfo = detectSampleDetails(sample)
 
       const mime = sniffAttachmentMime(sample, FSUtil.mimeType(filepath))
       const isImage = SUPPORTED_IMAGE_MIMES.has(mime)
 
       if (isImage || isPdfAttachment(mime)) {
         const bytes = yield* fs.readFile(filepath)
+        FileState.record(ctx.sessionID, filepath, stat)
         const msg = isPdfAttachment(mime) ? "PDF read successfully" : "Image read successfully"
         return {
           title,
@@ -313,6 +383,10 @@ export const ReadTool = Tool.define<
             preview: msg,
             truncated: false,
             loaded: loaded.map((item) => item.filepath),
+            fileInfo: {
+              path: filepath,
+              bytes: fileSize,
+            },
           },
           attachments: [
             {
@@ -328,20 +402,48 @@ export const ReadTool = Tool.define<
         return yield* Effect.fail(new Error(`Cannot read binary file: ${filepath}`))
       }
 
-      const file = yield* lines(filepath, { limit: params.limit ?? DEFAULT_READ_LIMIT, offset: params.offset || 1 })
+      if (params.tail !== undefined && (params.offset !== undefined || params.endLine !== undefined)) {
+        return yield* Effect.fail(new Error("Cannot combine 'tail' with 'offset' or 'endLine'."))
+      }
+
+      const requestedOffset = params.offset || 1
+      if (params.endLine !== undefined && params.endLine < requestedOffset) {
+        return yield* Effect.fail(
+          new Error(`Invalid line range: endLine (${params.endLine}) must be >= offset (${requestedOffset}).`),
+        )
+      }
+
+      const effectiveLimit =
+        params.endLine !== undefined
+          ? Math.min(params.limit ?? DEFAULT_READ_LIMIT, params.endLine - requestedOffset + 1)
+          : (params.limit ?? DEFAULT_READ_LIMIT)
+
+      const file =
+        params.tail !== undefined
+          ? yield* tailLines(filepath, params.tail)
+          : yield* lines(filepath, { limit: effectiveLimit, offset: requestedOffset })
+
       if (file.count < file.offset && !(file.count === 0 && file.offset === 1)) {
         return yield* Effect.fail(
           new Error(`Offset ${file.offset} is out of range for this file (${file.count} lines)`),
         )
       }
 
+      FileState.record(ctx.sessionID, filepath, stat)
+
       let output = [`<path>${filepath}</path>`, `<type>file</type>`, "<content>\n"].join("\n")
       output += file.raw.map((line, i) => `${i + file.offset}: ${line}`).join("\n")
 
-      const last = file.offset + file.raw.length - 1
-      const next = last + 1
+      const last = file.raw.length > 0 ? file.offset + file.raw.length - 1 : file.offset
+      const next = file.offset + file.raw.length
       const truncated = file.more || file.cut
-      if (file.cut) {
+      if (params.tail !== undefined) {
+        if (file.cut) {
+          output += `\n\n(Output capped at ${MAX_BYTES_LABEL}. Showing last ${file.raw.length} lines [${file.offset}-${last}] of ${file.count}.)`
+        } else {
+          output += `\n\n(Showing trailing lines ${file.raw.length > 0 ? `${file.offset}-${last}` : "0"} of ${file.count})`
+        }
+      } else if (file.cut) {
         output += `\n\n(Output capped at ${MAX_BYTES_LABEL}. Showing lines ${file.offset}-${last}. Use offset=${next} to continue.)`
       } else if (file.more) {
         output += `\n\n(Showing lines ${file.offset}-${last} of ${file.count}. Use offset=${next} to continue.)`
@@ -363,6 +465,13 @@ export const ReadTool = Tool.define<
           preview: file.raw.slice(0, 20).join("\n"),
           truncated,
           loaded: loaded.map((item) => item.filepath),
+          fileInfo: {
+            path: filepath,
+            bytes: fileSize,
+            totalLines: file.count,
+            lineEnding: sampleInfo.lineEnding,
+            bom: sampleInfo.bom,
+          },
           display: {
             type: "file" as const,
             path: filepath,

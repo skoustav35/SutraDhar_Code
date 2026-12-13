@@ -2,7 +2,7 @@ import type { Project, Session } from "@sutradhar/sdk/v2/client"
 import { base64Encode } from "@sutradhar/core/util/encode"
 import { decode64 } from "@/utils/base64"
 import { pathKey } from "@/utils/path-key"
-import { sessionTitle } from "@/utils/session-title"
+import { isDefaultSessionTitle, sessionTitle } from "@/utils/session-title"
 import { compareSessionTime, displayName } from "@/pages/layout/helpers"
 import type { SidebarProject, SidebarWorkspace } from "../workspace-sidebar-types"
 
@@ -16,10 +16,13 @@ export type WorkspaceSidebarProjectInput = {
 
 export function displaySidepaneSessionTitle(
   session: Pick<Session, "title" | "slug" | "id" | "parentID">,
-  fallback = "New session",
+  fallback = "Naming chat…",
 ): string {
   const resolved = sessionTitle(session.title)
   if (resolved) return resolved
+  if (isDefaultSessionTitle(session.title)) {
+    return session.parentID ? "Child session" : "Naming chat…"
+  }
   const slug = session.slug?.trim()
   if (slug && slug !== session.id && !/^ses_/.test(slug)) return slug
   return session.parentID ? "Child session" : fallback
@@ -30,6 +33,7 @@ export function mergeSidepaneSessions(input: {
   readonly localTitles?: Readonly<Record<string, string>>
   readonly localDeleted?: Readonly<Record<string, boolean>>
   readonly localArchived?: Readonly<Record<string, boolean>>
+  readonly activeSessionID?: string
 }): Session[] {
   const byID = new Map<string, Session>()
 
@@ -68,6 +72,10 @@ export function mergeSidepaneSessions(input: {
     if (session.parentID || typeof session.time?.archived === "number") continue
     if (input.localDeleted?.[session.id] || input.localArchived?.[session.id]) continue
     const override = input.localTitles?.[session.id]
+    const effectiveTitle = override !== undefined ? override : session.title
+    // Never list empty/unprompted "New session - <ISO>" placeholder chats in the sidebar;
+    // only show a freshly submitted active chat while the agent finishes naming it.
+    if (isDefaultSessionTitle(effectiveTitle) && session.id !== input.activeSessionID) continue
     if (override !== undefined && override !== session.title) {
       out.push({ ...session, title: override })
       continue
@@ -115,6 +123,15 @@ export function filterSidepaneProjects(
   return filtered
 }
 
+const isWithinRoot = (root: string, directory: string) => {
+  const rootKey = pathKey(root)
+  const dirKey = pathKey(directory)
+  if (!rootKey || !dirKey) return false
+  if (dirKey === rootKey) return true
+  const prefix = rootKey.endsWith("/") ? rootKey : `${rootKey}/`
+  return dirKey.startsWith(prefix)
+}
+
 export function buildWorkspaceSidebarProjects(
   projects: readonly WorkspaceSidebarProjectInput[],
   sessions: readonly Session[],
@@ -127,16 +144,27 @@ export function buildWorkspaceSidebarProjects(
     roots.set(
       key,
       previous
-        ? { ...project, ...previous, sandboxes: [...(previous.sandboxes ?? []), ...(project.sandboxes ?? [])] }
+        ? {
+            ...project,
+            ...previous,
+            id: previous.id ?? project.id,
+            name: previous.name ?? project.name,
+            vcs: previous.vcs ?? project.vcs,
+            sandboxes: [...(previous.sandboxes ?? []), ...(project.sandboxes ?? [])],
+          }
         : project,
     )
   }
-  // An explicitly opened sandbox belongs to its root, rather than appearing twice.
+  // An explicitly opened linked git worktree belongs to its git root; never merge global/distinct projects.
   const owners = new Map<string, string>()
   for (const [root, project] of roots) {
+    if (project.id === "global" || project.vcs !== "git") continue
     for (const directory of project.sandboxes ?? []) {
       const key = pathKey(directory)
-      if (key !== root && !owners.has(key)) owners.set(key, root)
+      if (!key || key === root) continue
+      const target = roots.get(key)
+      if (target?.id && target.id !== "global" && project.id && target.id !== project.id) continue
+      if (!owners.has(key)) owners.set(key, root)
     }
   }
   for (const [key, root] of owners) {
@@ -155,18 +183,20 @@ export function buildWorkspaceSidebarProjects(
     workspaces.set(key, workspace)
   }
   for (const [root, project] of roots) {
+    const isGit = project.vcs === "git"
     const group: SidebarProject = {
       id: project.id ?? root,
       name: displayName(project),
       root: project.worktree,
-      git: project.vcs === "git",
+      git: isGit,
       workspaces: [],
     }
     result.push(group)
-    if (project.id && !byID.has(project.id)) byID.set(project.id, group)
+    if (isGit && project.id && project.id !== "global" && !byID.has(project.id)) byID.set(project.id, group)
     add(group, project.worktree, true)
   }
   for (const group of result) {
+    if (!group.git || group.id === "global") continue
     for (const directory of roots.get(pathKey(group.root))?.sandboxes ?? []) add(group, directory, false)
   }
   const unique = new Map<string, Session>()
@@ -177,10 +207,12 @@ export function buildWorkspaceSidebarProjects(
   for (const session of [...unique.values()].sort(compareSessionTime)) {
     if (session.parentID || typeof session.time.archived === "number") continue
     const key = pathKey(session.directory)
-    // Exact directory ownership wins over projectID; never use path prefixes.
-    if (!workspaces.has(key)) {
+    // Exact directory ownership wins over projectID; only git subpaths attach to a git parent project.
+    if (!workspaces.has(key) && session.projectID && session.projectID !== "global") {
       const project = byID.get(session.projectID)
-      if (project) add(project, session.directory, false)
+      if (project && project.git && isWithinRoot(project.root, session.directory)) {
+        add(project, session.directory, false)
+      }
     }
     workspaces.get(key)?.sessions.push(session)
   }

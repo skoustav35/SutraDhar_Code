@@ -18,12 +18,14 @@ import type { SessionID } from "./schema"
 import { SessionRetry } from "./retry"
 import { SessionStatus } from "./status"
 import { SessionSummary } from "./summary"
+import { pipeThroughVirtualPouch } from "./virtual-stream-middleman"
 import type { Provider } from "@/provider/provider"
 import { Question } from "@/question"
 import { errorMessage } from "@/util/error"
 import { isRecord } from "@/util/record"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Database } from "@sutradhar/core/database/database"
+import { recordAutoDetectedFault } from "@sutradhar/core/tool/memory-rag"
 import { Usage, type LLMEvent } from "@sutradhar/llm"
 
 const DOOM_LOOP_THRESHOLD = 3
@@ -186,12 +188,13 @@ const layer = Layer.effect(
       const failToolCall = Effect.fn("SessionProcessor.failToolCall")(function* (toolCallID: string, error: unknown) {
         const match = yield* readToolCall(toolCallID)
         if (!match || match.part.state.status !== "running") return false
+        const errText = errorMessage(error)
         yield* session.updatePart({
           ...match.part,
           state: {
             status: "error",
             input: match.part.state.input,
-            error: errorMessage(error),
+            error: errText,
             // Keep metadata streamed while running so failures retain progress detail (e.g. execute's child calls).
             metadata: match.part.state.metadata,
             time: { start: match.part.state.time.start, end: Date.now() },
@@ -199,6 +202,13 @@ const layer = Layer.effect(
         })
         if (error instanceof PermissionV1.RejectedError || error instanceof Question.RejectedError) {
           ctx.blocked = ctx.shouldBreak
+        } else {
+          recordAutoDetectedFault({
+            kind: match.part.tool === "invalid" ? "validation" : "tool-error",
+            tool: match.part.tool,
+            error: errText,
+            toolInput: match.part.state.input,
+          })
         }
         yield* settleToolCall(toolCallID)
         return true
@@ -294,15 +304,19 @@ const layer = Layer.effect(
           case "reasoning-delta":
             // Match dev: silently drop orphan deltas (no preceding reasoning-start).
             if (!(value.id in ctx.reasoningMap)) return
-            ctx.reasoningMap[value.id].text += value.text
             if (value.providerMetadata) ctx.reasoningMap[value.id].metadata = value.providerMetadata
-            yield* session.updatePartDelta({
-              sessionID: ctx.reasoningMap[value.id].sessionID,
-              messageID: ctx.reasoningMap[value.id].messageID,
-              partID: ctx.reasoningMap[value.id].id,
-              field: "text",
-              delta: value.text,
-            })
+            {
+              const part = ctx.reasoningMap[value.id]
+              if (!part) return
+              part.text += value.text
+              yield* session.updatePartDelta({
+                sessionID: part.sessionID,
+                messageID: part.messageID,
+                partID: part.id,
+                field: "text",
+                delta: value.text,
+              })
+            }
             return
 
           case "reasoning-end":
@@ -512,15 +526,19 @@ const layer = Layer.effect(
 
           case "text-delta":
             if (!ctx.currentText) return
-            ctx.currentText.text += value.text
             if (value.providerMetadata) ctx.currentText.metadata = value.providerMetadata
-            yield* session.updatePartDelta({
-              sessionID: ctx.currentText.sessionID,
-              messageID: ctx.currentText.messageID,
-              partID: ctx.currentText.id,
-              field: "text",
-              delta: value.text,
-            })
+            {
+              const part = ctx.currentText
+              if (!part) return
+              part.text += value.text
+              yield* session.updatePartDelta({
+                sessionID: part.sessionID,
+                messageID: part.messageID,
+                partID: part.id,
+                field: "text",
+                delta: value.text,
+              })
+            }
             return
 
           case "text-end":
@@ -611,6 +629,15 @@ const layer = Layer.effect(
       })
 
       const halt = Effect.fn("SessionProcessor.halt")(function* (e: unknown) {
+        const rawErr = errorMessage(e)
+        if (/tool call validation|not in request\.tools|invalid tool/i.test(rawErr)) {
+          const toolMatch = /tool\s+['"`]?([a-z0-9_:-]+)['"`]?/i.exec(rawErr)
+          recordAutoDetectedFault({
+            kind: "validation",
+            tool: toolMatch?.[1] || "tool",
+            error: rawErr,
+          })
+        }
         yield* Effect.logError("process", {
           "session.id": input.sessionID,
           messageID: input.assistantMessage.id,
@@ -651,13 +678,33 @@ const layer = Layer.effect(
             ctx.currentText = undefined
             ctx.reasoningMap = {}
             yield* status.set(ctx.sessionID, { type: "busy" })
-            const stream = llm.stream(streamInput)
+            // Route every provider API stream through the full-suite Virtual Streaming Middleman
+            // ("Virtual Pouch") at 25-30 TPS, guaranteeing complete output drain and tool settlement
+            // before returning control to the prompt loop for the next API call.
+            const rawStream = llm.stream(streamInput)
+            const stream = pipeThroughVirtualPouch(rawStream, {
+              sessionID: ctx.sessionID,
+              harnessPacing: streamInput.harness?.policy.streamPacing,
+              enforceLocked: streamInput.enforceFreePouch,
+              forceBypass: streamInput.bypassVirtualPouch,
+            })
 
             yield* stream.pipe(
               Stream.tap((event) => handleEvent(event)),
               Stream.takeUntil(() => ctx.needsCompaction),
               Stream.runDrain,
             )
+
+            // Turn barrier: wait for any in-flight tool executions from this turn to settle
+            // completely before yielding back to the prompt loop for the next API call.
+            const pendingCalls = Object.values(ctx.toolcalls)
+            if (pendingCalls.length > 0) {
+              yield* Effect.forEach(
+                pendingCalls,
+                (call) => Deferred.await(call.done).pipe(Effect.ignore),
+                { concurrency: "unbounded" },
+              )
+            }
           }).pipe(
             Effect.onInterrupt(() =>
               Effect.gen(function* () {

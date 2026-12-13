@@ -1,3 +1,4 @@
+import { SutradharHandDrawnLogo } from "@/components/sutradhar-logo"
 import "./sutradhar-wordmark.css"
 
 /**
@@ -7,6 +8,9 @@ import "./sutradhar-wordmark.css"
 export function SutradharWordmark(props: { class?: string }) {
   return (
     <div data-component="sutradhar-wordmark" class={props.class} role="img" aria-label="Sutradhar">
+      <div data-slot="sutradhar-crest" aria-hidden="true">
+        <SutradharHandDrawnLogo size={62} animated tone="cobalt" />
+      </div>
       <span data-slot="sutradhar-name" aria-hidden="true">
         Sutradhar
       </span>

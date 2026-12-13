@@ -1,27 +1,25 @@
 import { createEffect, Suspense, type ParentProps } from "solid-js"
 import { createStore } from "solid-js/store"
+import { ClosedSidebarAdDock } from "@/components/ads/ad-slots"
 import { DebugBar } from "@/components/debug-bar"
-import { TabsInfoPopup } from "@/components/help-button"
-import { Titlebar, type TitlebarUpdate } from "@/components/titlebar"
+import { DeepWikiStudio } from "@/components/deep-wiki/deep-wiki-studio"
+import { InbuiltBrowserPanel } from "@/components/inbuilt-browser"
+import { Titlebar } from "@/components/titlebar"
+import { useTitlebarUpdate } from "@/components/updater-action"
+import { SutradharWelcomeScreen } from "@/components/three/sutradhar-welcome-screen"
 import { WorkspaceSidebar } from "@/components/workspace-sidebar"
+import { useLayout } from "@/context/layout"
 import { usePlatform } from "@/context/platform"
 import { setV2Toast, ToastRegion } from "@/utils/toast"
 
 export default function NewLayout(props: ParentProps) {
   const platform = usePlatform()
-  const [state, setState] = createStore({ debugTools: true })
+  const layout = useLayout()
+  const [state, setState] = createStore({ debugTools: false })
 
   createEffect(() => setV2Toast(true))
 
-  const update: TitlebarUpdate = {
-    version: () => {
-      const state = platform.updater?.state()
-      if (state?.status !== "ready") return
-      return state.version
-    },
-    installing: () => platform.updater?.state().status === "installing",
-    install: () => void platform.updater?.install(),
-  }
+  const update = useTitlebarUpdate()
 
   return (
     <div
@@ -44,10 +42,13 @@ export default function NewLayout(props: ParentProps) {
         <main class="relative flex-1 min-h-0 min-w-0 flex flex-col items-stretch overflow-hidden">
           <Suspense>{props.children}</Suspense>
         </main>
+        <InbuiltBrowserPanel />
       </div>
+      <ClosedSidebarAdDock visible={() => !layout.sidebar.opened()} />
       {import.meta.env.DEV && state.debugTools && <DebugBar inline />}
-      <TabsInfoPopup />
       <ToastRegion v2 />
+      <DeepWikiStudio />
+      <SutradharWelcomeScreen />
     </div>
   )
 }

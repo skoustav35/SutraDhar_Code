@@ -4,7 +4,7 @@ import type { DesktopTheme } from "@sutradhar/ui/theme/types"
 import oc2ThemeJson from "../../../ui/src/theme/themes/oc-2.json"
 import { randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
-import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, shell } from "electron"
+import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, session, shell } from "electron"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
@@ -16,6 +16,14 @@ import { nativeT } from "./native-translations"
 import { createWindowRegistry } from "./window-registry"
 import { safeWindowURL } from "./window-state"
 import { resolveExternalURL, resolveLocalFilePath } from "./external-url"
+import {
+  clearInbuiltBrowserData,
+  ensureInbuiltBrowserSession,
+  getInbuiltBrowserCookieCount,
+  INBUILT_BROWSER_PARTITION,
+} from "./inbuilt-browser"
+
+export { clearInbuiltBrowserData, ensureInbuiltBrowserSession, getInbuiltBrowserCookieCount, INBUILT_BROWSER_PARTITION }
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
@@ -23,7 +31,8 @@ const rendererProtocol = "oc"
 const rendererHost = "renderer"
 const clipboardWritePermission = "clipboard-sanitized-write"
 const notificationPermission = "notifications"
-const rendererPermissions = new Set([clipboardWritePermission, notificationPermission])
+const mediaPermission = "media"
+const rendererPermissions = new Set([clipboardWritePermission, notificationPermission, mediaPermission])
 const oc2Theme = oc2ThemeJson as DesktopTheme
 const oc2Background = {
   light: resolveThemeVariant(oc2Theme.light, false)["background-base"],
@@ -76,6 +85,7 @@ export function setAppQuitting(quitting = true) {
 export function setBackgroundColor(color: string) {
   backgroundColor = color
   BrowserWindow.getAllWindows().forEach((win) => {
+    if (!windowIDs.has(win)) return
     win.setBackgroundColor(color)
     if (process.platform === "darwin") win.invalidateShadow()
   })
@@ -131,11 +141,16 @@ export function updateTitlebar(win: BrowserWindow) {
 export function setPinchZoomEnabled(enabled: boolean) {
   getStore().set(PINCH_ZOOM_ENABLED_KEY, enabled)
   for (const win of BrowserWindow.getAllWindows()) {
+    if (!windowIDs.has(win)) continue
     pinchZoomEnabled.set(win, enabled)
     win.webContents.send("pinch-zoom-enabled-changed", enabled)
     if (!enabled && win.webContents.getZoomFactor() !== 1) win.webContents.setZoomFactor(1)
     updateZoom(win)
   }
+}
+
+export function getAllMainWindows() {
+  return BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed() && windowIDs.has(win))
 }
 
 export function getPinchZoomEnabled() {
@@ -201,9 +216,11 @@ export function createMainWindow(id: string = randomUUID()) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
     },
   })
 
+  ensureInbuiltBrowserSession()
   allowRendererPermissions(win)
   wireWindowRecovery(win, id)
   wireNavigationPolicy(win)
@@ -253,17 +270,30 @@ export function openLocalFileURL(value: string) {
   })
 }
 
+function dispatchInbuiltOrExternal(win: BrowserWindow, value: string) {
+  const resolved = resolveExternalURL(value)
+  if (!resolved) {
+    writeLog("window", "blocked external target", { url: value }, "warn")
+    return
+  }
+  if ((resolved.startsWith("http://") || resolved.startsWith("https://")) && !win.isDestroyed()) {
+    win.webContents.send("inbuilt-browser-open-url", { url: resolved, newTab: true })
+    return
+  }
+  void shell.openExternal(resolved)
+}
+
 function wireNavigationPolicy(win: BrowserWindow) {
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (!isRendererUrl(url)) openExternalURL(url)
+    if (!isRendererUrl(url)) dispatchInbuiltOrExternal(win, url)
     return { action: "deny" }
   })
   // Renderer reloads (window.location.reload) navigate to the app's own URL
-  // and must stay in-window; everything else leaves through the OS.
+  // and must stay in-window; web links open in the inbuilt persistent browser.
   win.webContents.on("will-navigate", (event, url) => {
     if (isRendererUrl(url)) return
     event.preventDefault()
-    openExternalURL(url)
+    dispatchInbuiltOrExternal(win, url)
   })
 }
 
@@ -329,6 +359,10 @@ export function registerRendererProtocol() {
       return new Response("Not found", { status: 404 })
     }
   })
+}
+
+export function loadRendererHtml(win: BrowserWindow, html: string) {
+  loadWindow(win, html)
 }
 
 function loadWindow(win: BrowserWindow, html: string) {
@@ -545,19 +579,34 @@ function addDocumentPolicy(response: Response, file: string) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
+const permissionConfiguredSessions = new WeakSet<Electron.Session>()
+const trustedWebContentsIds = new Set<number>()
+
+export function allowWindowPermissions(win: BrowserWindow) {
+  allowRendererPermissions(win)
+}
+
 function allowRendererPermissions(win: BrowserWindow) {
   const webContentsId = win.webContents.id
+  trustedWebContentsIds.add(webContentsId)
+  win.on("closed", () => {
+    trustedWebContentsIds.delete(webContentsId)
+  })
 
-  win.webContents.session.setPermissionRequestHandler((webContents, permission, callback, details) => {
+  const ses = win.webContents.session
+  if (permissionConfiguredSessions.has(ses)) return
+  permissionConfiguredSessions.add(ses)
+
+  ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
     callback(
       rendererPermissions.has(permission) &&
         isTrustedRendererUrl(details.requestingUrl) &&
-        webContents.id === webContentsId,
+        trustedWebContentsIds.has(webContents.id),
     )
   })
-  win.webContents.session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+  ses.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
     if (!rendererPermissions.has(permission)) return false
-    if (webContents && webContents.id !== webContentsId) return false
+    if (webContents && !trustedWebContentsIds.has(webContents.id)) return false
     return isTrustedRendererUrl(details.requestingUrl) || isTrustedRendererUrl(requestingOrigin)
   })
 }

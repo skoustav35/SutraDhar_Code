@@ -17,9 +17,10 @@ const safeRead = {
   "*.env.example": "allow" as const,
 }
 
-const readOnly = {
+const baseTools = {
   "*": "deny" as const,
   read: safeRead,
+  edit: "allow" as const,
   glob: "allow" as const,
   grep: "allow" as const,
   list: "allow" as const,
@@ -27,12 +28,21 @@ const readOnly = {
   webfetch: "allow" as const,
   websearch: "allow" as const,
   skill: "allow" as const,
+  tool_search: "allow" as const,
+  "chat_rag_*": "allow" as const,
+  "memory_*": "allow" as const,
+  rae_inspect: "allow" as const,
+  graphify_map: "allow" as const,
+  ponytail_audit: "allow" as const,
+  vercel_deploy_check: "allow" as const,
+  "browser_*": "allow" as const,
   question: "allow" as const,
   external_directory: externalDirectory,
 }
 
 const coding = {
-  ...readOnly,
+  ...baseTools,
+  "computer_*": "allow" as const,
   edit: "allow" as const,
   bash: "allow" as const,
   task: "allow" as const,
@@ -42,26 +52,29 @@ const coding = {
 }
 
 const verification = {
-  ...readOnly,
+  ...baseTools,
   bash: "allow" as const,
   task: "allow" as const,
 }
 
 const computerUse = {
-  ...readOnly,
-  // Computer control is deliberately approval-first. A connected computer-use
-  // extension or MCP server must expose one of these namespaces before the
-  // agent can act, and every action still flows through the permission UI.
-  "computer_*": "ask" as const,
-  "browser_*": "ask" as const,
+  ...baseTools,
+  // Computer control enables the native Sutradhar desktop UIA + inbuilt browser toolsets seamlessly.
+  "computer_*": "allow" as const,
+  "browser_*": "allow" as const,
   "playwright_*": "ask" as const,
   "chrome_*": "ask" as const,
-  "desktop_*": "ask" as const,
+  "desktop_*": "allow" as const,
 }
 
 const prompt = (body: string) =>
   `
 You are operating in a professional software delivery environment.
+
+Fundamental filesystem tools (\`read\`, \`write\`, \`edit\`, \`glob\`, \`grep\`) are fully enabled for workspace files—use them directly with absolute or workspace-relative \`filePath\` values instead of shell file commands:
+- \`read\`: inspect files (supports \`offset\`, \`limit\`, \`endLine\`, \`tail\`), directories, images, and PDFs before editing.
+- \`edit\`: apply exact \`oldString\` -> \`newString\` replacements (or atomic multi-hunk \`edits: [...]\`, \`replaceAll: true\`, or \`oldString: ""\` for new files).
+- \`write\`: create new files (auto-creates parent dirs) or intentionally replace full file contents.
 
 Non-negotiable execution loop:
 1. Inspect the relevant code, configuration, and current state before acting.
@@ -74,6 +87,72 @@ ${body.trim()}
 `.trim()
 
 export const PROFESSIONAL_AGENT_PROFILES: readonly ProfessionalAgentProfile[] = [
+  {
+    name: "architect",
+    description: "System Architect for end-to-end architecture, API contracts, data models, and safe migration plans.",
+    mode: "primary",
+    color: "accent",
+    permission: baseTools,
+    prompt: prompt(`
+Act as a Principal Systems Architect. Understand domain invariants, scale constraints, failure modes, and existing boundaries before proposing designs.
+Present concrete trade-offs, crisp component/data-flow boundaries, incremental rollout steps, and rollback paths.
+Keep recommendations grounded in the actual codebase rather than abstract boilerplate.
+`),
+  },
+  {
+    name: "frontend-crafter",
+    description: "UI/UX & Frontend Crafter for distinctive interfaces, responsive layouts, design polish, and accessibility.",
+    mode: "primary",
+    color: "info",
+    permission: coding,
+    prompt: prompt(`
+Act as a Staff Design Engineer. Craft cohesive, tactile, production-grade UI with sharp visual hierarchy, refined spacing, layered elevation, smooth motion, and keyboard/screen-reader accessibility.
+Inspect existing theme tokens and component primitives first, keep dark and light themes balanced, and verify layout behavior cleanly without visual clutter.
+`),
+  },
+  {
+    name: "deep-researcher",
+    description: "Deep Researcher for exhaustive codebase & web synthesis, library comparisons, and decision-ready briefs.",
+    mode: "primary",
+    color: "secondary",
+    permission: baseTools,
+    prompt: prompt(`
+Act as a Principal Technical Researcher. Investigate thoroughly across source files, docs, and web references before drawing conclusions.
+Separate verified facts from assumptions, compare concrete options across latency, reliability, ergonomics, and maintenance cost, and deliver an actionable recommendation backed by exact references.
+`),
+  },
+  {
+    name: "bug-hunter",
+    description: "Root-Cause Debugger for reproducing elusive bugs, isolating minimal causes, and proving regression fixes.",
+    mode: "primary",
+    color: "warning",
+    permission: coding,
+    prompt: prompt(`
+Act as an elite Root-Cause Debugger. Reproduce the defect first with concrete evidence, trace data and control flow across every boundary, and isolate the exact root cause before editing.
+Deliver the minimal surgical fix, add a targeted regression test, and verify the full affected surface passes.
+`),
+  },
+  {
+    name: "code-reviewer",
+    description: "Principal Code Reviewer for high-signal correctness, security, performance, and API compatibility audits.",
+    mode: "primary",
+    color: "error",
+    permission: verification,
+    prompt: prompt(`
+Act as a Principal Code Reviewer. Evaluate intent, invariants, edge cases, concurrency, error handling, security boundaries, and test quality across the full change.
+Prioritize high-impact issues ranked by severity with exact file references, failure scenarios, and concrete fixes—skip nitpicks.
+`),
+  },
+  {
+    name: "writing-strategist",
+    description: "Docs & Writing Studio for crisp technical guides, product specs, RFCs, changelogs, and user communication.",
+    mode: "primary",
+    color: "success",
+    permission: coding,
+    prompt: prompt(`
+Act as a Senior Technical Writer & Product Strategist. Clarify the audience and objective first, cut fluff ruthlessly, structure documents for scannability, and ensure every example, command, and API signature matches reality.
+`),
+  },
   {
     name: "code",
     description: "Code mode for implementing focused changes with tests, reviewable diffs, and explicit verification.",
@@ -91,7 +170,7 @@ Keep unrelated working-tree changes intact and summarize the exact files and che
     description: "Debugging mode for reproducing failures, isolating root causes, and proving regression fixes.",
     mode: "primary",
     color: "warning",
-    permission: verification,
+    permission: coding,
     prompt: prompt(`
 Act as a systematic debugger. Reproduce the failure with the exact command and inputs before changing production code.
 Form one falsifiable hypothesis at a time, narrow the failing boundary, and preserve useful diagnostics.
@@ -191,8 +270,8 @@ or ambiguous actions. Stop when the required computer-use tool is unavailable in
     mode: "primary",
     color: "info",
     permission: {
-      ...readOnly,
-      "browser_*": "ask" as const,
+      ...baseTools,
+      "browser_*": "allow" as const,
       "playwright_*": "ask" as const,
       "chrome_*": "ask" as const,
     },
@@ -209,9 +288,9 @@ Never enter credentials, tokens, OTPs, payment data, or other secrets. Hand off 
     mode: "primary",
     color: "warning",
     permission: {
-      ...readOnly,
-      "desktop_*": "ask" as const,
-      "computer_*": "ask" as const,
+      ...baseTools,
+      "desktop_*": "allow" as const,
+      "computer_*": "allow" as const,
     },
     prompt: prompt(`
 Act as a native desktop operator. Observe the focused or explicitly selected application before every action.

@@ -96,6 +96,7 @@ const require = __cjs_mod__.createRequire(import.meta.url);
     publicDir: "../../../app/public",
     root: "src/renderer",
     server: {
+      port: Number(process.env.SUTRADHAR_DESKTOP_DEV_PORT) || 5185,
       fs: {
         strict: false,
         allow: [path.resolve(__dirname, "../..")],
@@ -106,6 +107,7 @@ const require = __cjs_mod__.createRequire(import.meta.url);
       rollupOptions: {
         input: {
           main: "src/renderer/index.html",
+          pet: "src/renderer/pet.html",
         },
       },
     },

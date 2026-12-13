@@ -30,6 +30,12 @@ export type TimelineRowMap = {
   Retry: { userMessageID: string }
   DiffSummary: { userMessageID: string; diffs: SummaryDiff[] }
   Error: { userMessageID: string; text: string }
+  Sponsored: { userMessageID: string }
+}
+
+export interface TimelineConstructionOptions {
+  includeSponsored?: boolean
+  sponsoredCooldown?: number
 }
 
 export namespace Timeline {
@@ -41,6 +47,7 @@ export namespace Timeline {
     status: SessionStatus["type"],
     inlineComments: boolean,
     projectedUserMessages: UserMessage[],
+    options?: TimelineConstructionOptions,
   ) {
     const turns: { user: UserMessage; assistants: AssistantMessage[] }[] = []
     const turnByUserID = new Map<string, (typeof turns)[number]>()
@@ -63,7 +70,9 @@ export namespace Timeline {
       if (projected?.role !== "assistant") return
       const existing = turnByUserID.get(projected.parentID)
       if (existing) {
-        existing.assistants.push(projected)
+        if (!existing.assistants.some((a) => a.id === projected.id)) {
+          existing.assistants.push(projected)
+        }
         return
       }
       const user = getMessage(projected.parentID)
@@ -93,6 +102,7 @@ export namespace Timeline {
           status,
           turn.user.id === activeMessageID,
           inlineComments,
+          options,
         ),
       ),
     }
@@ -108,6 +118,7 @@ export namespace Timeline {
     isActive: boolean,
     // v2 renders comments inside the user message attachments row instead of a strip row
     inlineComments: boolean,
+    options?: TimelineConstructionOptions,
   ) {
     const rows: TimelineRow.TimelineRow[] = []
 
@@ -120,9 +131,16 @@ export namespace Timeline {
     const latestError = assistantMessages.at(-1)?.error
     const error = latestError?.name === "MessageAbortedError" ? undefined : latestError
 
+    const seenPartKeys = new Set<string>()
     const assistantPartRefs = assistantMessages.flatMap((message, messageIndex) =>
       getMessageParts(message.id)
-        .filter((part) => renderable(part, showReasoning))
+        .filter((part) => {
+          if (!renderable(part, showReasoning)) return false
+          const key = `${message.id}:${part.id}`
+          if (seenPartKeys.has(key)) return false
+          seenPartKeys.add(key)
+          return true
+        })
         .map((part) => ({ messageID: message.id, messageIndex, part })),
     )
     const assistantItems =
@@ -190,7 +208,28 @@ export namespace Timeline {
       assistantGroupIndex += 1
     })
 
-    if (isActive && status === "busy" && !error && (showReasoning ? assistantPartRefs.length === 0 : true)) {
+    const latestAssistant = assistantMessages.at(-1)
+    const latestAssistantParts = latestAssistant ? getMessageParts(latestAssistant.id) : []
+    const hasRunningTools = latestAssistantParts.some(
+      (part) => part.type === "tool" && (part.state.status === "pending" || part.state.status === "running"),
+    )
+    const turnAlreadyCompleted = Boolean(
+      latestAssistant &&
+        typeof latestAssistant.time?.completed === "number" &&
+        !hasRunningTools &&
+        (latestAssistant.error ||
+          (typeof latestAssistant.finish === "string" &&
+            latestAssistant.finish.length > 0 &&
+            !["tool-calls", "tool_use", "unknown"].includes(latestAssistant.finish))),
+    )
+
+    if (
+      isActive &&
+      status === "busy" &&
+      !error &&
+      !turnAlreadyCompleted &&
+      (showReasoning ? assistantPartRefs.length === 0 : true)
+    ) {
       const heading = assistantMessages
         .flatMap((message) => getMessageParts(message.id))
         .map((part) => (part.type === "reasoning" && part.text ? reasoningHeading(part.text) : undefined))
@@ -226,6 +265,19 @@ export namespace Timeline {
           ),
         }),
       )
+    }
+
+    if (
+      options?.includeSponsored &&
+      turnAlreadyCompleted &&
+      !error &&
+      !compaction &&
+      (!isActive || status === "idle")
+    ) {
+      const cooldown = Math.max(1, options.sponsoredCooldown ?? 2)
+      if (isActive || (index + 1) % cooldown === 0) {
+        rows.push(new TimelineRow.Sponsored({ userMessageID: userMessage.id }))
+      }
     }
 
     return rows

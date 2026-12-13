@@ -4,6 +4,7 @@ import { EffectBridge } from "@/effect/bridge"
 import { EventV2 } from "@sutradhar/core/event"
 import { Installation } from "@/installation"
 import { ModelsDev } from "@sutradhar/core/models-dev"
+import { fetchAdminCatalogState, invalidateAdminCatalogCache } from "@sutradhar/core/plugin/provider/sutradhar"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@sutradhar/core/installation/version"
 import { Effect, Option, Queue } from "effect"
@@ -84,6 +85,8 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     })
 
     const dispose = Effect.fn("GlobalHttpApi.dispose")(function* () {
+      invalidateAdminCatalogCache()
+      yield* Effect.promise(() => fetchAdminCatalogState(true).catch(() => undefined))
       if (Option.isSome(modelsDev)) yield* modelsDev.value.refresh(true)
       yield* disposeAllInstancesAndEmitGlobalDisposed()
       return true

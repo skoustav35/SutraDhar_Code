@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import type { Event } from "electron"
-import { app, BrowserWindow } from "electron"
+import { app, BrowserWindow, globalShortcut } from "electron"
 
 import { Deferred, Effect, Fiber } from "effect"
 import contextMenu from "electron-context-menu"
@@ -32,7 +32,6 @@ import {
   type SidecarListener,
 } from "./server"
 import { setupAutoUpdater, showUpdaterDialog } from "./updater"
-import { checkAndApplyAdminGradleUpdate } from "./gradle-updater"
 import { safeWebContentsURL } from "./window-state"
 import {
   getLastFocusedWindow,
@@ -51,6 +50,8 @@ import { cleanupStoreFiles } from "./store-cleanup"
 import { startBackgroundCli } from "./background-cli"
 import { setNativeTranslations } from "./native-translations"
 import { ComputerUseService } from "./computer-use/service"
+import { PetWindowController } from "./pet-window"
+import { PetVoiceService } from "./pet-voice"
 
 const APP_NAMES: Record<string, string> = {
   dev: "Sutradhar Dev",
@@ -69,6 +70,8 @@ const jsCallStackFeature = "DocumentPolicyIncludeJSCallStacksInCrashReports"
 let logger: ReturnType<typeof initLogging>
 let server: SidecarListener | null = null
 let computerUse: ComputerUseService | null = null
+let petWindow: PetWindowController | null = null
+let petVoice: PetVoiceService | null = null
 
 const pendingDeepLinks: string[] = []
 
@@ -180,6 +183,9 @@ const main = Effect.gen(function* () {
     },
   )
   const stopSidecars = async () => {
+    petWindow?.close()
+    await petVoice?.stop()
+    petVoice = null
     await killSidecar()
     await computerUse?.stop()
     computerUse = null
@@ -291,12 +297,45 @@ const main = Effect.gen(function* () {
   registerRendererProtocol()
   setDockIcon()
   const updater = setupAutoUpdater(stopSidecars)
+  updater.subscribe((state) => {
+    const required = state.status === "downloading" || state.status === "ready" || state.status === "installing"
+    const version = "version" in state ? state.version : undefined
+    process.env.SUTRADHAR_UPDATE_REQUIRED = required ? "true" : ""
+    if (version) process.env.SUTRADHAR_UPDATE_VERSION = version
+    else delete process.env.SUTRADHAR_UPDATE_VERSION
+    server?.setUpdateRequired?.(required, version)
+  })
   computerUse = new ComputerUseService({
     log: (message, metadata) => logger.log(message, metadata),
     warn: (message, metadata) => logger.warn(message, metadata),
     error: (message, metadata) => logger.error(message, metadata),
   })
+  petWindow = new PetWindowController()
+  petVoice = new PetVoiceService()
+  petVoice.onEvent((ev) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send("pet-voice-event", ev)
+      }
+    }
+  })
+  petWindow.setOnPromoteTopMost((hwnd) => computerUse?.promoteTopMostHwnd(hwnd))
+  computerUse.setBeforePointerAction((pt) => petWindow?.dodgeIfOverlapping(pt))
+  computerUse.onActivity((ev) => petWindow?.handleComputerUseEvent(ev))
   yield* Effect.promise(() => computerUse?.start() ?? Promise.resolve({}))
+  try {
+    globalShortcut.register("CommandOrControl+Alt+Escape", () => {
+      computerUse?.pause("Emergency kill-switch (Ctrl+Alt+Escape)")
+      logger.warn("computer-use paused via global emergency kill-switch")
+    })
+    app.once("will-quit", () => {
+      try {
+        globalShortcut.unregister("CommandOrControl+Alt+Escape")
+      } catch {}
+    })
+  } catch (error) {
+    logger.warn("failed to register computer-use kill-switch shortcut", { error: String(error) })
+  }
   const menuDeps = {
     trigger: (id: string) => {
       const win = getLastFocusedWindow()
@@ -339,15 +378,52 @@ const main = Effect.gen(function* () {
       status: () => computerUse?.status() ?? Promise.resolve({ ready: false }),
       start: () => computerUse?.start() ?? Promise.resolve({}),
       stop: () => computerUse?.stop() ?? Promise.resolve(),
+      pause: (reason?: string) => Promise.resolve(computerUse?.pause(reason) ?? { paused: true }),
+      resume: () => Promise.resolve(computerUse?.resume() ?? { paused: false }),
+      clearAudit: () => Promise.resolve(computerUse?.clearAuditLog() ?? { cleared: true }),
+      capturePreview: () => computerUse?.capturePreview() ?? Promise.resolve({ ok: false }),
+      captureLiveFrame: (maxWidth?: number, quality?: number) =>
+        computerUse?.captureLiveJpegFrame(maxWidth, quality) ?? Promise.resolve({ ok: false }),
+      executeLiveTool: (name: string, args?: Record<string, unknown>) =>
+        computerUse?.executeLiveTool(name, args) ?? Promise.resolve({ ok: false, error: "Computer use unavailable" }),
+    },
+    pet: {
+      open: (config) => petWindow?.open(config as any) ?? { open: false },
+      close: () => petWindow?.close() ?? { open: false },
+      toggle: (config) => petWindow?.toggle(config as any) ?? { open: false },
+      status: () => petWindow?.status() ?? { open: false },
+      setConfig: (config) => petWindow?.setConfig(config as any) ?? { open: false },
+      syncSize: (width, height) => petWindow?.syncContentSize(width, height),
+      publishFeed: (feed) => petWindow?.publishFeed(feed),
+      sendPrompt: (text, source) => petWindow?.forwardPromptToMain(text, source),
+      sendAction: (action) => petWindow?.forwardActionToMain(action),
+    },
+    petVoice: {
+      health: () => petVoice?.health() ?? Promise.resolve({ ready: false, sttReady: false, voices: [] }),
+      synthesize: (input) => petVoice?.synthesize(input) ?? Promise.resolve({ ok: false }),
+      startListen: () => petVoice?.startListening() ?? Promise.resolve({ ok: false }),
+      stopListen: () => petVoice?.stopListening() ?? Promise.resolve({ ok: true, listening: false }),
     },
   })
   registerWslIpcHandlers(wslServers)
   Object.assign(process.env, computerUse.env())
   void updater.start()
-  void checkAndApplyAdminGradleUpdate({ stopSidecars, logger })
-  const updateTimer = setInterval(() => void updater.check(), 10 * 60 * 1000)
+  const updateTimer = setInterval(() => void updater.check(), 2 * 60 * 1000)
   updateTimer.unref()
-  app.once("will-quit", () => clearInterval(updateTimer))
+  let lastFocusUpdateCheckAt = Date.now()
+  const onFocusUpdateCheck = () => {
+    const now = Date.now()
+    if (now - lastFocusUpdateCheckAt < 30_000) return
+    const status = updater.getState().status
+    if (status === "ready" || status === "downloading" || status === "installing") return
+    lastFocusUpdateCheckAt = now
+    void updater.check()
+  }
+  app.on("browser-window-focus", onFocusUpdateCheck)
+  app.once("will-quit", () => {
+    clearInterval(updateTimer)
+    app.off("browser-window-focus", onFocusUpdateCheck)
+  })
   yield* Effect.promise(() => startNetLog()).pipe(
     Effect.catch((error) =>
       Effect.sync(() => {
@@ -416,6 +492,17 @@ const main = Effect.gen(function* () {
       }),
     )
     server = listener
+    const currentUpdaterState = updater.getState()
+    const updateRequiredNow =
+      currentUpdaterState.status === "downloading" ||
+      currentUpdaterState.status === "ready" ||
+      currentUpdaterState.status === "installing"
+    if (updateRequiredNow) {
+      server.setUpdateRequired?.(
+        true,
+        "version" in currentUpdaterState ? currentUpdaterState.version : undefined,
+      )
+    }
     yield* Deferred.succeed(serverReady, {
       url,
       username: "sutradhar",

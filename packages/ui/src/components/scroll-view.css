@@ -19,49 +19,96 @@
   display: none;
 }
 
+/* Whisper-thin minimal track: invisible at rest, faint hairline ticks only while actively dragging */
+.scroll-view__track {
+  position: absolute;
+  inset-inline-end: 3px;
+  top: 8px;
+  bottom: 8px;
+  width: 8px;
+  border-radius: 9999px;
+  pointer-events: none;
+  z-index: 98;
+  opacity: 0;
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(71, 108, 146, 0.22) 0 1px,
+      transparent 1px 18px
+    )
+      right 1px top 4px / 4px 100% no-repeat;
+  transition: opacity 180ms ease;
+}
+
+.scroll-view__track[data-dragging="true"] {
+  opacity: 0.7;
+}
+
+.dark .scroll-view__track,
+[data-theme="dark"] .scroll-view__track {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(148, 163, 184, 0.26) 0 1px,
+      transparent 1px 18px
+    )
+      right 1px top 4px / 4px 100% no-repeat;
+}
+
+/* Clean, slim, understated macOS frosted pill thumb */
 .scroll-view__thumb {
   position: absolute;
-  inset-inline-end: 0;
+  inset-inline-end: 2px;
   top: 0;
   width: 12px;
-  transition: opacity 200ms ease;
   cursor: default;
   user-select: none;
   pointer-events: auto;
   opacity: 0;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  will-change: transform, opacity;
+  transition: opacity 200ms ease;
 }
 
-.scroll-view__thumb::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  border-radius: 9999px;
-  background-color: var(--border-weak-base);
-  backdrop-filter: blur(4px);
-  transition: background-color 150ms ease;
-}
-
-.scroll-view__thumb:hover::after,
-.scroll-view__thumb[data-dragging="true"]::after {
-  background-color: var(--border-strong-base);
-}
-
-.dark .scroll-view__thumb::after,
-[data-theme="dark"] .scroll-view__thumb::after {
-  background-color: var(--border-weak-base);
-}
-
-.dark .scroll-view__thumb:hover::after,
-[data-theme="dark"] .scroll-view__thumb:hover::after,
-.dark .scroll-view__thumb[data-dragging="true"]::after,
-[data-theme="dark"] .scroll-view__thumb[data-dragging="true"]::after {
-  background-color: var(--border-strong-base);
+.scroll-view__thumb[data-dragging="true"] {
+  cursor: grabbing;
 }
 
 .scroll-view__thumb[data-visible="true"] {
   opacity: 1;
+}
+
+.scroll-view__pill {
+  position: relative;
+  width: 5px;
+  height: 100%;
+  border-radius: 9999px;
+  background: rgba(64, 102, 140, 0.26);
+  transition:
+    width 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease;
+}
+
+.scroll-view__thumb:hover .scroll-view__pill,
+.scroll-view__thumb[data-dragging="true"] .scroll-view__pill {
+  width: 7px;
+  background: rgba(45, 108, 180, 0.48);
+}
+
+.scroll-view__percent {
+  display: none;
+}
+
+.dark .scroll-view__pill,
+[data-theme="dark"] .scroll-view__pill {
+  background: rgba(148, 163, 184, 0.28);
+}
+
+.dark .scroll-view__thumb:hover .scroll-view__pill,
+[data-theme="dark"] .scroll-view__thumb:hover .scroll-view__pill,
+.dark .scroll-view__thumb[data-dragging="true"] .scroll-view__pill,
+[data-theme="dark"] .scroll-view__thumb[data-dragging="true"] .scroll-view__pill {
+  background: rgba(148, 163, 184, 0.5);
 }

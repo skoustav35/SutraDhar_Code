@@ -1039,6 +1039,15 @@ export function createServerSession(
         }
         return
       }
+      case "session.idle":
+      case "session.error": {
+        const props = event.properties as { sessionID?: string }
+        if (props?.sessionID) {
+          setData("session_status", props.sessionID, { type: "idle" })
+          scheduleSutradharSessionSync(props.sessionID, data, true)
+        }
+        return
+      }
       case "message.updated": {
         const info = cleanMessage((event.properties as { info: Message }).info)
         indexLegacyMessage(info)
@@ -1063,14 +1072,46 @@ export function createServerSession(
           scheduleSutradharSessionSync(info.sessionID, data, Boolean((info.time as any)?.completed))
           return
         }
-        const result = Binary.search(messages, messageKey(info), messageKey)
-        if (result.found) setData("message", info.sessionID, result.index, reconcile(info))
-        if (!result.found)
-          setData("message", info.sessionID, (value = []) => {
-            const next = value.slice()
-            next.splice(result.index, 0, info)
-            return next
-          })
+        const existingById = messages.findIndex((m) => m.id === info.id)
+        if (existingById >= 0) {
+          if (messageKey(messages[existingById]!) === messageKey(info)) {
+            setData("message", info.sessionID, existingById, reconcile(info))
+          } else {
+            setData("message", info.sessionID, (value = []) => {
+              const filtered = value.filter((m) => m.id !== info.id)
+              const insert = Binary.search(filtered, messageKey(info), messageKey)
+              filtered.splice(insert.index, 0, info)
+              return filtered
+            })
+          }
+        } else {
+          const result = Binary.search(messages, messageKey(info), messageKey)
+          if (result.found) setData("message", info.sessionID, result.index, reconcile(info))
+          if (!result.found)
+            setData("message", info.sessionID, (value = []) => {
+              const next = value.slice()
+              next.splice(result.index, 0, info)
+              return next
+            })
+        }
+        // Guard against stuck "busy" status when a terminal assistant message completes and an idle SSE event is missed
+        if (
+          info.role === "assistant" &&
+          typeof info.time?.completed === "number" &&
+          (info.error ||
+            (typeof info.finish === "string" &&
+              info.finish.length > 0 &&
+              !["tool-calls", "tool_use", "unknown"].includes(info.finish)))
+        ) {
+          const parts = data.part[info.id] ?? []
+          const hasActiveTool = parts.some(
+            (part) =>
+              part.type === "tool" && (part.state.status === "pending" || part.state.status === "running"),
+          )
+          if (!hasActiveTool && data.session_status[info.sessionID]?.type === "busy") {
+            setData("session_status", info.sessionID, { type: "idle" })
+          }
+        }
         scheduleSutradharSessionSync(info.sessionID, data, Boolean((info.time as any)?.completed))
         return
       }

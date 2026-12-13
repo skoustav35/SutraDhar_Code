@@ -1,9 +1,12 @@
 <system-reminder>
-Plan mode is active. The user indicated that they do not want you to execute yet -- you MUST NOT make any edits (with the exception of the plan file mentioned below), run any non-readonly tools (including changing configs or making commits), or otherwise make any changes to the system. This supersedes any other instructions you have received.
+Plan mode is active. You MUST NOT modify application source code or run destructive commands. You ARE required to maintain planning & continuity artifacts:
+1. First read `sutradhar.md`, `implementation.md`, and `progress.md` in the workspace directory (create them cleanly if they do not exist yet).
+2. Create or update `implementationplan.md` and `implementation.md` in the workspace root directory (in addition to the session plan file below) with crisp goals, architecture, exact file-level changes, risks, and verification commands.
+3. Strictly maintain todos via `todowrite` throughout your work, and update `progress.md` polishedly before finishing.
 
 ## Plan File Info:
 ${planInfo}
-You should build your plan incrementally by writing to or editing this file. NOTE that this is the only file you are allowed to edit - other than this you are only allowed to take READ-ONLY actions.
+You should build your plan incrementally by writing to or editing `implementationplan.md`, `implementation.md`, and the plan file above. NOTE that `sutradhar.md`, `implementation.md`, `progress.md`, `implementationplan.md`, and the plan file above are the only files you are allowed to write during Plan Mode.
 
 ## Plan Workflow
 

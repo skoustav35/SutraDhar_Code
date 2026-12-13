@@ -14,9 +14,15 @@ export function withTimestampedFallback(info: Info) {
   return `${info.parentID ? "Child" : "New"} session - ${new Date(info.time.created).toISOString()}`
 }
 
+export function isDefaultSessionTitle(title?: string) {
+  const clean = title?.trim()
+  if (!clean) return true
+  return pattern.test(clean)
+}
+
 export function sessionTitle(title?: string) {
   const clean = title?.trim()
   if (!clean) return undefined
-  const match = clean.match(pattern)
-  return match?.[1] ?? clean
+  if (pattern.test(clean)) return undefined
+  return clean
 }

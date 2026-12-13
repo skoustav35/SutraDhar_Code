@@ -36,6 +36,7 @@ export type WorkspaceSidebarController = {
   toggleCollapsed: (directory: string) => void
   pending: (key: string) => boolean
   openProject: () => void
+  closeProject?: (root: string) => void
   createWorkspace: (root: string, name: string) => Promise<boolean>
   newChat: (directory: string) => Promise<boolean>
   openChat: (session: Session) => void

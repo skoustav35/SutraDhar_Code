@@ -11,13 +11,15 @@ import {
   retainHomeSessions,
   type HomeSessionEvents,
 } from "@/context/global-sync/home-session-index"
-import type { LocalProject } from "@/context/layout"
+import { useLayout, type LocalProject } from "@/context/layout"
 import { useLanguage } from "@/context/language"
 import { ServerConnection } from "@/context/server"
 import { sessionHasOpenTab, useTabs } from "@/context/tabs"
 import { compareSessionTime, displayName, errorMessage, projectForSession } from "@/pages/layout/helpers"
 import { useSessionTabAvatarState } from "@/pages/layout/project-avatar-state"
+import { getChatStorageDirectory, isChatModeSession } from "@/utils/chat-storage"
 import { pathKey } from "@/utils/path-key"
+import { isDefaultSessionTitle } from "@/utils/session-title"
 import { loadUnifiedHomeSessionIndex } from "@/utils/session-index-fallback"
 import { showToast } from "@/utils/toast"
 import { Binary } from "@sutradhar/core/util/binary"
@@ -40,6 +42,7 @@ export type HomeSessionGroup = {
 export type OpenSessionOptions = { background?: boolean }
 
 export function createHomeSessionsController(home: HomeController) {
+  const layout = useLayout()
   const tabs = useTabs()
   const command = useCommand()
   const dialog = useDialog()
@@ -76,13 +79,15 @@ export function createHomeSessionsController(home: HomeController) {
     refetchOnMount: true,
     refetchOnReconnect: true,
   }))
-  const indexedSessions = createMemo(() =>
-    retainHomeSessions(
+  const indexedSessions = createMemo(() => {
+    const chatDir = getChatStorageDirectory(home.server.focusedSync().data.path)
+    const isChat = layout.appMode.isChat()
+    return retainHomeSessions(
       homeSessions().sessions(sessionLoad.data, sessionEventLoad.data),
       HOME_SESSION_LIMIT,
       Date.now(),
-    ),
-  )
+    ).filter((session) => isChatModeSession(session, chatDir) === isChat && !isDefaultSessionTitle(session.title))
+  })
   const allRecords = createMemo(() =>
     buildHomeSessionRecords({
       sessions: indexedSessions,

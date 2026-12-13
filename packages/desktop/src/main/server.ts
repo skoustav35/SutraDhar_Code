@@ -14,7 +14,10 @@ type SidecarMessage =
   | { type: "stopped" }
   | { type: "error"; error: { message: string; stack?: string } }
 
-export type SidecarListener = { stop: () => Promise<void> }
+export type SidecarListener = {
+  stop: () => Promise<void>
+  setUpdateRequired?: (required: boolean, version?: string) => void
+}
 
 const SIDECAR_SERVICE_NAME = "sutradhar server"
 const SIDECAR_START_STALL_TIMEOUT = 60_000
@@ -176,6 +179,12 @@ export async function spawnLocalServer(
           }),
         ])
         return stopping
+      },
+      setUpdateRequired: (required: boolean, version?: string) => {
+        if (exited) return
+        try {
+          child.postMessage({ type: "update-required", required, version })
+        } catch {}
       },
     },
     health: { wait },

@@ -30,6 +30,7 @@ const paths = {
   cache,
   config,
   state,
+  chats: path.join(state, "chats"),
   tmp,
 }
 
@@ -111,6 +112,7 @@ await Promise.all([
   fs.mkdir(Path.data, { recursive: true }),
   fs.mkdir(Path.config, { recursive: true }),
   fs.mkdir(Path.state, { recursive: true }),
+  fs.mkdir(Path.chats, { recursive: true }),
   fs.mkdir(Path.tmp, { recursive: true }),
   fs.mkdir(Path.log, { recursive: true }),
   fs.mkdir(Path.bin, { recursive: true }),
@@ -126,6 +128,7 @@ export interface Interface {
   readonly cache: string
   readonly config: string
   readonly state: string
+  readonly chats: string
   readonly tmp: string
   readonly bin: string
   readonly log: string
@@ -140,6 +143,7 @@ export function make(input: Partial<Interface> = {}): Interface {
     cache: Path.cache,
     config: Flag.SUTRADHAR_CONFIG_DIR ?? Path.config,
     state: Path.state,
+    chats: Path.chats,
     tmp: Path.tmp,
     bin: Path.bin,
     log: Path.log,

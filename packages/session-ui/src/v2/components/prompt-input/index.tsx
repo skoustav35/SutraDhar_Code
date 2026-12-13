@@ -40,7 +40,12 @@ export type PromptInputV2Props = {
   readOnly?: boolean
   borderUnderlay?: boolean
   class?: string
+  headerSlot?: JSX.Element
+  skillsControl?: JSX.Element
+  agentControl?: JSX.Element
   modelControl?: JSX.Element
+  petControl?: JSX.Element
+  voiceControl?: JSX.Element
   variantControlVisible?: boolean
   attachKeybind?: string[]
   attachShortcut?: string
@@ -109,6 +114,7 @@ export function PromptInputV2(props: PromptInputV2Props) {
       </Show>
       <form
         data-component="prompt-input-v2"
+        data-mode={state.mode}
         data-dock-border-underlay={props.borderUnderlay ? "v2" : undefined}
         class="group/prompt-input relative min-h-[96px] w-full overflow-clip rounded-xl bg-v2-background-bg-base"
         classList={{
@@ -131,6 +137,7 @@ export function PromptInputV2(props: PromptInputV2Props) {
         </Show>
 
         <Show when={state.mode === "normal"}>
+          {props.headerSlot}
           <PromptInputV2Attachments
             attachments={props.controller.attachments()}
             comments={props.controller.comments()}
@@ -195,9 +202,10 @@ export function PromptInputV2(props: PromptInputV2Props) {
           </Show>
         </div>
 
-        <div class="flex h-11 items-center px-2">
+        <div data-slot="prompt-toolbar" class="flex min-h-11 items-center gap-1.5 px-2.5 py-1.5">
           <div
-            class="flex min-w-0 flex-1 items-center gap-1"
+            data-slot="prompt-toolbar-left"
+            class="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
             aria-hidden={state.mode === "shell"}
             inert={state.mode === "shell" ? true : undefined}
             style={buttons()}
@@ -216,15 +224,23 @@ export function PromptInputV2(props: PromptInputV2Props) {
               onContext={props.controller.openContext}
               onShell={props.controller.openShell}
             />
-            <Show when={view.agent} keyed>
-              {(control) => (
-                <PromptInputV2ConfiguredSelect
-                  title={i18n.t("ui.promptInput.chooseAgent")}
-                  keybind={["Mod", "."]}
-                  control={control}
-                />
-              )}
+            <Show
+              when={props.agentControl}
+              fallback={
+                <Show when={view.agent} keyed>
+                  {(control) => (
+                    <PromptInputV2ConfiguredSelect
+                      title={i18n.t("ui.promptInput.chooseAgent")}
+                      keybind={["Mod", "."]}
+                      control={control}
+                    />
+                  )}
+                </Show>
+              }
+            >
+              {props.agentControl}
             </Show>
+            {props.skillsControl}
             <Show
               when={props.modelControl}
               fallback={
@@ -254,15 +270,19 @@ export function PromptInputV2(props: PromptInputV2Props) {
               )}
             </Show>
           </div>
-          <PromptInputV2SubmitButton
-            mode={state.mode}
-            stopping={view.submit.stopping()}
-            disabled={!props.controller.canSubmit()}
-            sendLabel={i18n.t("ui.promptInput.send")}
-            stopLabel={i18n.t("ui.promptInput.stop")}
-            onSubmit={props.controller.submit}
-            onStop={props.controller.stop}
-          />
+          <div data-slot="prompt-toolbar-right" class="flex shrink-0 items-center gap-1.5">
+            {props.petControl}
+            {props.voiceControl}
+            <PromptInputV2SubmitButton
+              mode={state.mode}
+              stopping={view.submit.stopping()}
+              disabled={!props.controller.canSubmit()}
+              sendLabel={i18n.t("ui.promptInput.send")}
+              stopLabel={i18n.t("ui.promptInput.stop")}
+              onSubmit={props.controller.submit}
+              onStop={props.controller.stop}
+            />
+          </div>
         </div>
       </form>
     </div>
@@ -618,12 +638,13 @@ export function PromptInputV2Popover(props: {
 }) {
   return (
     <div
-      class="absolute inset-x-0 -top-2 z-40 flex max-h-80 -translate-y-full flex-col overflow-auto rounded-xl bg-v2-background-bg-base p-2 shadow-[var(--v2-elevation-raised)] no-scrollbar"
+      data-component="prompt-input-v2-popover"
+      class="absolute inset-x-0 -top-2 z-[80] flex max-h-80 -translate-y-full flex-col gap-0.5 overflow-auto rounded-2xl bg-v2-background-bg-base p-1.5 shadow-[var(--v2-elevation-raised)] no-scrollbar"
       onMouseDown={(event) => event.preventDefault()}
     >
       <Show when={props.search}>
         {(search) => (
-          <div class="px-2 py-1">
+          <div class="mb-1 border-b border-v2-border-border-muted/60 px-2.5 py-1.5">
             <input
               ref={(element) => requestAnimationFrame(() => element.focus())}
               value={search().value}
@@ -639,27 +660,30 @@ export function PromptInputV2Popover(props: {
       </Show>
       <Show
         when={props.items.length > 0}
-        fallback={<div class="px-2 py-1 text-v2-text-text-muted">{props.emptyLabel}</div>}
+        fallback={<div class="px-2.5 py-2 text-[12.5px] text-v2-text-text-muted">{props.emptyLabel}</div>}
       >
         <For each={props.items}>
           {(item) => (
             <button
               type="button"
               data-suggestion-id={item.id}
-              class="flex w-full items-center gap-2 rounded-md px-2 py-1 text-start hover:bg-v2-overlay-simple-overlay-hover"
+              data-active={props.activeID === item.id ? "true" : undefined}
+              class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-start transition-colors hover:bg-v2-overlay-simple-overlay-hover"
               classList={{ "bg-v2-overlay-simple-overlay-hover": props.activeID === item.id }}
               onPointerMove={() => props.onActiveChange(item)}
               onClick={() => props.onSelect(item)}
             >
-              <div class="flex min-w-0 flex-1 items-center gap-2">
+              <div class="flex min-w-0 flex-1 items-center gap-2.5">
                 <PromptInputV2SuggestionIcon item={item} />
-                <span class="shrink-0 text-v2-text-text-base">{item.label}</span>
+                <span class="shrink-0 font-medium text-v2-text-text-base">{item.label}</span>
                 <Show when={item.description}>
-                  <span class="min-w-0 truncate text-v2-text-text-muted">{item.description}</span>
+                  <span class="min-w-0 truncate text-[12px] text-v2-text-text-muted">{item.description}</span>
                 </Show>
               </div>
               <Show when={item.keybind?.length}>
-                <span class="shrink-0 text-v2-text-text-muted">{item.keybind?.join("+")}</span>
+                <span class="shrink-0 rounded-md border border-v2-border-border-muted/60 bg-v2-background-bg-layer-01 px-1.5 py-0.5 text-[10.5px] font-medium text-v2-text-text-muted">
+                  {item.keybind?.join("+")}
+                </span>
               </Show>
             </button>
           )}

@@ -17,6 +17,15 @@ import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
 import { Plugin } from "../plugin"
 import { MAX_STEPS_PROMPT } from "@sutradhar/core/session/runner/max-steps"
+import {
+  compactFreeHarnessMessages,
+  compactFreeSystemParts,
+  detectRepeatToolLoop,
+  evaluateSubscriptionAccess,
+  resolveHarnessForModel,
+} from "@sutradhar/core/harness"
+import { Auth } from "@/auth"
+import { isOfflineTestBypass, resolveSutradharUserEntitlement } from "@/auth/sutradhar-session"
 import { ToolRegistry } from "@/tool/registry"
 import { MCP } from "../mcp"
 import { LSP } from "@/lsp/lsp"
@@ -42,7 +51,7 @@ import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
 import { decodeDataUrl } from "@/util/data-url"
 import { Process } from "@/util/process"
-import { Cause, Effect, Exit, Latch, Layer, Option, Scope, Context, Schema, Types } from "effect"
+import { Cause, Effect, Exit, Fiber, Latch, Layer, Option, Scope, Context, Schema, Types } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { TaskTool, type TaskPromptOps } from "@/tool/task"
 import { SessionRunState } from "./run-state"
@@ -51,6 +60,8 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { Database } from "@sutradhar/core/database/database"
 import { ModelV2 } from "@sutradhar/core/model"
 import { ProviderV2 } from "@sutradhar/core/provider"
+import { recordAutoDetectedFault } from "@sutradhar/core/tool/memory-rag"
+import { appUpdateRequiredMessage, getAppUpdateRequired } from "@sutradhar/core/update-gate"
 import { eq } from "drizzle-orm"
 import { SessionTable } from "@sutradhar/core/session/sql"
 import { SessionReminders } from "./reminders"
@@ -62,6 +73,90 @@ globalThis.AI_SDK_LOG_WARNINGS = false
 
 const decodeMessageInfo = Schema.decodeUnknownExit(SessionV1.Info)
 const decodeMessagePart = Schema.decodeUnknownExit(SessionV1.Part)
+export function sanitizeGeneratedTitle(raw: string): string | undefined {
+  const cleaned = raw
+    .replace(/<think>[\s\S]*?<\/think>\s*/gi, "")
+    .replace(/<think>[\s\S]*$/gi, "")
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.length > 0)
+  if (!cleaned) return undefined
+  const normalized = cleaned
+    .replace(/^title\s*:\s*/i, "")
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .trim()
+  if (!normalized || Session.isDefaultTitle(normalized)) return undefined
+  return normalized.length > 100 ? normalized.substring(0, 97) + "..." : normalized
+}
+
+export function deriveFallbackTitle(
+  firstUser: SessionV1.WithParts,
+  subtasks: readonly SessionV1.SubtaskPart[] = [],
+): string {
+  const textCandidates =
+    subtasks.length > 0
+      ? subtasks.map((p) => p.prompt)
+      : firstUser.parts
+          .filter((p): p is SessionV1.TextPart => p.type === "text" && !("synthetic" in p && p.synthetic))
+          .map((p) => p.text)
+  const joined = textCandidates
+    .join(" ")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  const raw = joined.split(/(?<=[.!?])\s+|\r?\n/)[0]?.trim() ?? ""
+  if (raw && !Session.isDefaultTitle(raw)) {
+    if (raw.length <= 60) return raw
+    const sliced = raw.slice(0, 57)
+    const lastSpace = sliced.lastIndexOf(" ")
+    const trimmed = (lastSpace >= 28 ? sliced.slice(0, lastSpace) : sliced).replace(/[,:;.\-\s]+$/, "")
+    return (trimmed || sliced.trim()) + "..."
+  }
+  const filePart = firstUser.parts.find((p): p is SessionV1.FilePart => p.type === "file")
+  if (filePart) {
+    const label = (filePart.filename || path.basename(filePart.url || "")).trim()
+    if (label) return label.length > 52 ? `Review ${label.slice(0, 49)}...` : `Review ${label}`
+  }
+  return "Quick chat"
+}
+
+function extractTitlePromptPreview(
+  firstUser: SessionV1.WithParts,
+  subtasks: readonly SessionV1.SubtaskPart[],
+): string {
+  const parts =
+    subtasks.length > 0
+      ? subtasks.map((p) => p.prompt)
+      : firstUser.parts
+          .filter((p): p is SessionV1.TextPart => p.type === "text" && !("synthetic" in p && p.synthetic))
+          .map((p) => p.text)
+  const text = parts.join("\n").trim()
+  if (!text) return ""
+  return text.length > 2000 ? text.slice(0, 2000) : text
+}
+
+function buildAttachmentTitleMessages(msgs: MessageV2.ModelMessage[]): MessageV2.ModelMessage[] {
+  const first = msgs[0]
+  if (!first || first.role !== "user") {
+    return [{ role: "user", content: "Generate a concise 3-6 word title for this conversation." }, ...msgs]
+  }
+  if (typeof first.content === "string") {
+    return [
+      { ...first, content: `Generate a title for this conversation:\n\n${first.content}` },
+      ...msgs.slice(1),
+    ]
+  }
+  return [
+    {
+      ...first,
+      content: [{ type: "text", text: "Generate a title for this conversation:\n" }, ...first.content],
+    },
+    ...msgs.slice(1),
+  ]
+}
+
 const MAX_MCP_RESOURCE_BLOB_BYTES = 10 * 1024 * 1024
 const SUPPORTED_MCP_RESOURCE_ATTACHMENT_MIMES = new Set([
   "application/pdf",
@@ -140,6 +235,7 @@ const layer = Layer.effect(
     const events = yield* EventV2Bridge.Service
     const flags = yield* RuntimeFlags.Service
     const database = yield* Database.Service
+    const auth = yield* Auth.Service
     const { db } = database
     const ops = Effect.fn("SessionPrompt.ops")(function* () {
       return {
@@ -211,44 +307,88 @@ const layer = Layer.effect(
       const firstInfo = firstUser.info
 
       const subtasks = firstUser.parts.filter((p): p is SessionV1.SubtaskPart => p.type === "subtask")
-      const onlySubtasks = subtasks.length > 0 && firstUser.parts.every((p) => p.type === "subtask")
+      const fallback = deriveFallbackTitle(firstUser, subtasks)
+      if (getAppUpdateRequired().required) {
+        const current = yield* sessions
+          .get(input.session.id)
+          .pipe(Effect.catchCause(() => Effect.succeed(undefined)))
+        if (!current || Session.isDefaultTitle(current.title)) {
+          yield* sessions.setTitle({ sessionID: input.session.id, title: fallback }).pipe(Effect.ignore)
+        }
+        return
+      }
+      const preview = extractTitlePromptPreview(firstUser, subtasks)
 
       const ag = yield* agents.get("title")
-      if (!ag) return
-      const mdl = ag.model
-        ? yield* provider.getModel(ag.model.providerID, ag.model.modelID)
-        : ((yield* provider.getSmallModel(input.providerID)) ??
-          (yield* provider.getModel(input.providerID, input.modelID)))
-      const msgs = onlySubtasks
-        ? [{ role: "user" as const, content: subtasks.map((p) => p.prompt).join("\n") }]
-        : yield* MessageV2.toModelMessagesEffect(context, mdl)
-      const text = yield* llm
-        .stream({
-          agent: ag,
-          user: firstInfo,
-          system: [],
-          small: true,
-          tools: {},
-          model: mdl,
-          sessionID: input.session.id,
-          retries: 2,
-          messages: [{ role: "user", content: "Generate a title for this conversation:\n" }, ...msgs],
-        })
-        .pipe(
-          Stream.filter(LLMEvent.is.textDelta),
-          Stream.map((e) => e.text),
-          Stream.mkString,
-          Effect.orDie,
+      const generateWithModel = (mdl: Provider.Model) =>
+        Effect.gen(function* () {
+          if (!ag) return undefined
+          const messages: MessageV2.ModelMessage[] = preview
+            ? [{ role: "user", content: `Generate a title for this conversation:\n\n${preview}` }]
+            : buildAttachmentTitleMessages(yield* MessageV2.toModelMessagesEffect(context, mdl))
+          const text = yield* llm
+            .stream({
+              agent: ag,
+              user: firstInfo,
+              system: [],
+              small: true,
+              tools: {},
+              model: mdl,
+              sessionID: input.session.id,
+              retries: 1,
+              messages,
+            })
+            .pipe(
+              Stream.filter(LLMEvent.is.textDelta),
+              Stream.map((e) => e.text),
+              Stream.mkString,
+            )
+          return sanitizeGeneratedTitle(text)
+        }).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("title model generation failed, will try fallback", {
+              modelID: mdl.id,
+              providerID: mdl.providerID,
+              error: Cause.squash(cause),
+            }).pipe(Effect.as(undefined)),
+          ),
         )
-      const cleaned = text
-        .replace(/<think>[\s\S]*?<\/think>\s*/g, "")
-        .split("\n")
-        .map((line) => line.trim())
-        .find((line) => line.length > 0)
-      if (!cleaned) return
-      const t = cleaned.length > 100 ? cleaned.substring(0, 97) + "..." : cleaned
+
+      let generated: string | undefined
+      if (ag) {
+        const primaryModel = ag.model
+          ? yield* provider
+              .getModel(ag.model.providerID, ag.model.modelID)
+              .pipe(Effect.catchCause(() => Effect.succeed(undefined)))
+          : yield* provider.getSmallModel(input.providerID).pipe(Effect.catchCause(() => Effect.succeed(undefined)))
+
+        if (primaryModel) {
+          generated = yield* generateWithModel(primaryModel)
+        }
+
+        const shouldTryUserModel =
+          !generated &&
+          !ag.model &&
+          (!primaryModel || primaryModel.providerID !== input.providerID || primaryModel.id !== input.modelID)
+        if (shouldTryUserModel) {
+          const userModel = yield* provider
+            .getModel(input.providerID, input.modelID)
+            .pipe(Effect.catchCause(() => Effect.succeed(undefined)))
+          if (userModel) {
+            generated = yield* generateWithModel(userModel)
+          }
+        }
+      }
+
+      const finalTitle = generated ?? fallback
+      const current = yield* sessions
+        .get(input.session.id)
+        .pipe(Effect.catchCause(() => Effect.succeed(undefined)))
+      if (current && !Session.isDefaultTitle(current.title)) return
+
       yield* sessions
-        .setTitle({ sessionID: input.session.id, title: t })
+        .setTitle({ sessionID: input.session.id, title: finalTitle })
         .pipe(Effect.catchCause((cause) => Effect.logError("failed to generate title", { error: Cause.squash(cause) })))
     })
 
@@ -1083,6 +1223,7 @@ const layer = Layer.effect(
         const ctx = yield* InstanceState.context
         let structured: unknown
         let step = 0
+        let titleFiber: Fiber.Fiber<unknown, unknown> | undefined
         const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
 
         while (true) {
@@ -1131,12 +1272,12 @@ const layer = Layer.effect(
 
           step++
           if (step === 1)
-            yield* title({
+            titleFiber = yield* title({
               session,
               modelID: lastUser.model.modelID,
               providerID: lastUser.model.providerID,
               history: msgs,
-            }).pipe(Effect.ignore, Effect.forkIn(scope))
+            }).pipe(Effect.ignore, Effect.forkIn(scope, { startImmediately: true }))
 
           const model = yield* getModel(lastUser.model.providerID, lastUser.model.modelID, sessionID)
           const task = tasks.pop()
@@ -1175,7 +1316,43 @@ const layer = Layer.effect(
             yield* events.publish(Session.Event.Error, { sessionID, error: error.toObject() })
             throw error
           }
-          const maxSteps = agent.steps ?? Infinity
+          const harness = resolveHarnessForModel(model)
+          let isProSubscriber = false
+          if (!isOfflineTestBypass()) {
+            const updateGate = getAppUpdateRequired()
+            if (updateGate.required) {
+              const error = new NamedError.Unknown({
+                message: appUpdateRequiredMessage(updateGate.version),
+              })
+              yield* events.publish(Session.Event.Error, { sessionID, error: error.toObject() })
+              throw error
+            }
+            const userEntitlement = yield* resolveSutradharUserEntitlement(auth)
+            if (!userEntitlement.authenticated) {
+              const error = new NamedError.Unknown({
+                message: "Sign in to your Sutradhar account to make AI calls.",
+              })
+              yield* events.publish(Session.Event.Error, { sessionID, error: error.toObject() })
+              throw error
+            }
+            const sub = userEntitlement.subscription
+            isProSubscriber = Boolean(
+              sub &&
+                (sub.status === "active" || sub.status === "trialing") &&
+                (sub.plan === "pro" || sub.plan === "enterprise"),
+            )
+            const subscriptionAccess = evaluateSubscriptionAccess(harness.tier, userEntitlement.subscription, {
+              enforce: userEntitlement.proEnforcementEnabled,
+            })
+            if (!subscriptionAccess.allowed) {
+              const error = new NamedError.Unknown({
+                message: subscriptionAccess.reason || "This model requires an active Sutradhar Pro subscription.",
+              })
+              yield* events.publish(Session.Event.Error, { sessionID, error: error.toObject() })
+              throw error
+            }
+          }
+          const maxSteps = harness.policy.maxStepsOverride ?? agent.steps ?? Infinity
           const isLastStep = step >= maxSteps
           msgs = yield* SessionReminders.apply({ messages: msgs, agent, session }).pipe(
             Effect.provideService(RuntimeFlags.Service, flags),
@@ -1223,7 +1400,7 @@ const layer = Layer.effect(
             const bypassAgentCheck = lastUserMsg?.parts.some((p) => p.type === "agent") ?? false
             const promptOps = yield* ops()
 
-            const tools = yield* SessionTools.resolve({
+            const resolvedTools = yield* SessionTools.resolve({
               agent,
               session,
               model,
@@ -1241,13 +1418,15 @@ const layer = Layer.effect(
             )
 
             if (lastUser.format?.type === "json_schema") {
-              tools["StructuredOutput"] = createStructuredOutputTool({
+              resolvedTools["StructuredOutput"] = createStructuredOutputTool({
                 schema: lastUser.format.schema,
                 onSuccess(output) {
                   structured = output
                 },
               })
             }
+
+            const tools = harness.filterTools(resolvedTools)
 
             if (step === 1)
               yield* summary.summarize({ sessionID, messageID: lastUser.id }).pipe(Effect.ignore, Effect.forkIn(scope))
@@ -1261,28 +1440,51 @@ const layer = Layer.effect(
               sys.mcp(agent, session.permission),
               MessageV2.toModelMessagesEffect(msgs, model),
             ])
-            const system = [
+            const rawSystemParts = [
               ...env,
               ...instructions,
               ...(mcpInstructions ? [mcpInstructions] : []),
               ...(skills ? [skills] : []),
             ]
+            const baseSystemParts = harness.policy.maximizeOutputToInputRatio
+              ? compactFreeSystemParts(rawSystemParts, sessionID)
+              : rawSystemParts
+            const system = harness.augmentSystemPrompt(baseSystemParts, model)
             const format = lastUser.format ?? { type: "text" as const }
             if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
+            const effectiveMessages = harness.policy.ragOnlyHistory
+              ? compactFreeHarnessMessages(modelMsgs, sessionID, harness.policy.maxDirectPriorTurns ?? 2).messages
+              : modelMsgs
+            const repeatLoop = detectRepeatToolLoop(effectiveMessages)
+            if (repeatLoop) {
+              recordAutoDetectedFault({
+                kind: "repeat-loop",
+                tool: repeatLoop.toolName,
+                error: repeatLoop.reminder,
+              })
+            }
+            const outboundMessages = [
+              ...effectiveMessages,
+              ...(repeatLoop
+                ? [{ role: "user" as const, content: `<system-reminder>\n${repeatLoop.reminder}\n</system-reminder>` }]
+                : []),
+              ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS_PROMPT }] : []),
+            ]
+            const isFastModel = Boolean((model.options as Record<string, unknown> | undefined)?.fastMode === true)
             const result = yield* handle.process({
               user: lastUser,
               agent,
+              harness,
               permission: session.permission,
               sessionID,
               parentSessionID: session.parentID,
               system,
-              messages: [
-                ...modelMsgs,
-                ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS_PROMPT }] : []),
-              ],
+              messages: outboundMessages,
               tools,
               model,
               toolChoice: format.type === "json_schema" ? "required" : undefined,
+              enforceFreePouch: !isFastModel && !isOfflineTestBypass() && !isProSubscriber,
+              bypassVirtualPouch: isFastModel,
             })
 
             if (structured !== undefined) {
@@ -1336,6 +1538,9 @@ const layer = Layer.effect(
         }
 
         yield* compaction.prune({ sessionID }).pipe(Effect.ignore, Effect.forkIn(scope))
+        if (titleFiber) {
+          yield* Fiber.await(titleFiber).pipe(Effect.timeout("6 seconds"), Effect.ignore)
+        }
         return yield* lastAssistant(sessionID)
       },
     )
@@ -1625,6 +1830,7 @@ export const node = LayerNode.make({
     EventV2Bridge.node,
     RuntimeFlags.node,
     Database.node,
+    Auth.node,
   ],
 })
 

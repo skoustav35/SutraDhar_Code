@@ -1,6 +1,17 @@
 import { app, dialog } from "electron"
+import { existsSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import pkg from "electron-updater"
 import { UPDATER_ENABLED } from "./constants"
+import {
+  compareGradleVersions,
+  downloadAdminInstaller,
+  fetchLatestAdminGradleRelease,
+  launchAdminInstaller,
+  selectPlatformInstaller,
+  type AdminGradleRelease,
+} from "./gradle-updater"
 import { createUpdaterController, type UpdaterReadyRecord } from "./updater-controller"
 import { getLogger } from "./logging"
 import { getStore } from "./store"
@@ -18,21 +29,80 @@ export function setupAutoUpdater(stop: () => Promise<void>) {
   autoUpdater.allowDowngrade = true
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
+
+  const currentVersion = (app.getVersion() || "1.0.0").trim()
+  const hasElectronFeed = UPDATER_ENABLED && existsSync(join(process.resourcesPath ?? "", "app-update.yml"))
+
   logger.log("auto updater configured", {
     channel: autoUpdater.channel,
-    allowPrerelease: autoUpdater.allowPrerelease,
-    allowDowngrade: autoUpdater.allowDowngrade,
-    currentVersion: app.getVersion(),
+    currentVersion,
+    adminPowered: true,
+    hasElectronFeed,
   })
+
+  let pendingAdminRelease: AdminGradleRelease | undefined
+  let downloadedAdminInstaller: { version: string; path: string } | undefined
 
   const store = getStore("sutradhar.updater")
   return createUpdaterController({
-    enabled: UPDATER_ENABLED,
-    currentVersion: app.getVersion(),
+    enabled: true,
+    currentVersion,
     backend: {
-      checkForUpdates: () => autoUpdater.checkForUpdates(),
-      downloadUpdate: () => autoUpdater.downloadUpdate(),
-      quitAndInstall: () => {
+      async checkForUpdates() {
+        const release = await fetchLatestAdminGradleRelease()
+        if (release) {
+          const remoteVersion = release.gradleVersion.trim()
+          const installer = selectPlatformInstaller(release)
+          if (compareGradleVersions(currentVersion, remoteVersion) < 0 && installer) {
+            pendingAdminRelease = release
+            logger.log("admin release update available", {
+              currentVersion,
+              remoteVersion,
+              filename: installer.filename,
+            })
+            return { isUpdateAvailable: true, updateInfo: { version: remoteVersion } }
+          }
+          if (compareGradleVersions(currentVersion, remoteVersion) < 0 && !installer) {
+            logger.warn("admin release version is newer but no installer URL is configured for this platform", {
+              currentVersion,
+              remoteVersion,
+              platform: process.platform,
+            })
+          }
+        }
+
+        pendingAdminRelease = undefined
+        if (hasElectronFeed) {
+          return autoUpdater.checkForUpdates()
+        }
+        return { isUpdateAvailable: false }
+      },
+      async downloadUpdate(onProgress) {
+        if (pendingAdminRelease) {
+          const release = pendingAdminRelease
+          const remoteVersion = release.gradleVersion.trim()
+          const installer = selectPlatformInstaller(release)
+          if (!installer) {
+            throw new Error(`No installer configured for platform ${process.platform}`)
+          }
+          const tempRoot = typeof app.getPath === "function" ? app.getPath("temp") : tmpdir()
+          const installerPath = await downloadAdminInstaller({
+            tempRoot,
+            version: remoteVersion,
+            url: installer.url,
+            filename: installer.filename,
+            onProgress,
+          })
+          downloadedAdminInstaller = { version: remoteVersion, path: installerPath }
+          return installerPath
+        }
+        return autoUpdater.downloadUpdate()
+      },
+      async quitAndInstall() {
+        if (downloadedAdminInstaller) {
+          await launchAdminInstaller({ installerPath: downloadedAdminInstaller.path })
+          return
+        }
         // quitAndInstall closes all windows before emitting before-quit, so
         // flag the quit first to keep window ids persisted for restore.
         setAppQuitting()

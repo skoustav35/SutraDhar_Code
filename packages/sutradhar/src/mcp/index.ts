@@ -32,6 +32,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { CrossSpawnSpawner } from "@sutradhar/core/cross-spawn-spawner"
 import { McpCatalog } from "./catalog"
+import { mergeWithPreconfiguredMcp, resolveExecutable } from "./preconfigured"
 import { McpEvent } from "@sutradhar/schema/mcp-event"
 import { McpBrowser } from "./browser"
 
@@ -341,7 +342,11 @@ const layer = Layer.effect(
       key: string,
       mcp: ConfigMCPV1.Info & { type: "local" },
     ) {
-      const [cmd, ...args] = mcp.command
+      const [rawCmd, ...args] = mcp.command
+      const cmd =
+        process.platform === "win32" && !rawCmd.includes("\\") && !rawCmd.includes("/")
+          ? (resolveExecutable(rawCmd) ?? rawCmd)
+          : rawCmd
       const baseDir = yield* InstanceState.directory
       const cwd = mcp.cwd ? path.resolve(baseDir, mcp.cwd) : baseDir
       const transport = new StdioClientTransport({
@@ -351,7 +356,7 @@ const layer = Layer.effect(
         cwd,
         env: {
           ...process.env,
-          ...(cmd === "sutradhar" ? { BUN_BE_BUN: "1" } : {}),
+          ...(rawCmd === "sutradhar" ? { BUN_BE_BUN: "1" } : {}),
           ...mcp.environment,
         },
       })
@@ -493,7 +498,7 @@ const layer = Layer.effect(
       Effect.fn("MCP.state")(function* () {
         const cfg = yield* cfgSvc.get()
         const bridge = yield* EffectBridge.make()
-        const config = cfg.mcp ?? {}
+        const config = mergeWithPreconfiguredMcp(cfg.mcp) as Record<string, McpEntry>
         const s: State = {
           config: {},
           status: {},
@@ -592,7 +597,7 @@ const layer = Layer.effect(
       const s = yield* InstanceState.get(state)
 
       const cfg = yield* cfgSvc.get()
-      const config = cfg.mcp ?? {}
+      const config = mergeWithPreconfiguredMcp(cfg.mcp) as Record<string, McpEntry>
       const result: Record<string, Status> = {}
 
       for (const [key, mcp] of Object.entries(config)) {
@@ -792,7 +797,8 @@ const layer = Layer.effect(
       if (s.config[mcpName]) return s.config[mcpName]
 
       const cfg = yield* cfgSvc.get()
-      const mcpConfig = cfg.mcp?.[mcpName]
+      const merged = mergeWithPreconfiguredMcp(cfg.mcp) as Record<string, McpEntry>
+      const mcpConfig = merged[mcpName]
       if (!mcpConfig || !isMcpConfigured(mcpConfig)) return undefined
       return mcpConfig
     })

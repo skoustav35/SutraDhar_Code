@@ -33,4 +33,19 @@ describe("skills catalog", () => {
     expect(skillByID("missing")).toBeUndefined()
     expect(skillBySlash("missing")).toBeUndefined()
   })
+
+  test("preinstalls browser-use, open-computer-use, rae, graphify, ponytail plugins and vercel-deploy skill", () => {
+    for (const id of [
+      "mcp-browser-use",
+      "mcp-open-computer-use",
+      "sutradhar-memory",
+      "plugin-rae-reverse-engineer",
+      "plugin-graphify",
+      "plugin-ponytail",
+      "vercel-deploy-skill",
+    ]) {
+      expect(skillByID(id)).toBeDefined()
+      expect(isPreinstalledSkill(id)).toBe(true)
+    }
+  })
 })

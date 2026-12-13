@@ -1,8 +1,42 @@
 import { getFilename } from "@sutradhar/core/util/path"
-import { type Session } from "@sutradhar/sdk/v2/client"
+import { type Project, type Session } from "@sutradhar/sdk/v2/client"
 import { pathKey } from "@/utils/path-key"
 import type { ServerConnection } from "@/context/server"
 import type { HomeProjectSelection } from "@/context/layout"
+
+export function enrichProjectEntry<T extends { worktree: string; expanded: boolean }>(
+  project: T,
+  childStore: { project?: string; icon?: string },
+  projects: readonly Project[],
+) {
+  const worktreeKey = pathKey(project.worktree)
+  const projectID = childStore.project
+  const byWorktree = projects.find((x) => pathKey(x.worktree) === worktreeKey)
+  const byId =
+    projectID && projectID !== "global" ? projects.find((x) => x.id === projectID) : undefined
+  const ownsWorktree =
+    byId &&
+    (pathKey(byId.worktree) === worktreeKey ||
+      byId.sandboxes?.some((sandbox) => pathKey(sandbox) === worktreeKey))
+
+  const metadata: Partial<Project> | undefined =
+    byWorktree ??
+    (ownsWorktree
+      ? byId
+      : byId
+        ? { id: byId.id, vcs: byId.vcs }
+        : projectID === "global"
+          ? { id: "global" }
+          : undefined)
+
+  // Preserve local icon override from per-workspace localStorage cache (childStore.icon).
+  // Never inherit sandboxes/name from "global" or an unrelated git clone.
+  const base: Partial<Project> & T = { ...metadata, ...project }
+  if (childStore.icon) {
+    return { ...base, icon: { ...base.icon, override: childStore.icon } }
+  }
+  return base
+}
 
 type SessionStore = {
   session?: Session[]
@@ -96,15 +130,20 @@ export function getProjectAvatarSource(id?: string, icon?: { color?: string; url
 export function projectForSession<T extends { id?: string; worktree: string; sandboxes?: string[] }>(
   session: Session,
   projects: T[],
-  byID: Map<string, T> = new Map(projects.flatMap((project) => (project.id ? [[project.id, project] as const] : []))),
+  byID: Map<string, T> = new Map(
+    projects.flatMap((project) =>
+      project.id && project.id !== "global" ? [[project.id, project] as const] : [],
+    ),
+  ),
 ) {
-  const direct = byID.get(session.projectID)
-  if (direct) return direct
   const directory = pathKey(session.directory)
-  return projects.find(
+  const byPath = projects.find(
     (project) =>
       pathKey(project.worktree) === directory || project.sandboxes?.some((sandbox) => pathKey(sandbox) === directory),
   )
+  if (byPath) return byPath
+  if (!session.projectID || session.projectID === "global") return undefined
+  return byID.get(session.projectID)
 }
 
 export const errorMessage = (err: unknown, fallback: string) => {

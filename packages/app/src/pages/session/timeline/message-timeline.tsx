@@ -60,6 +60,13 @@ import { normalize } from "@sutradhar/session-ui/session-diff"
 import { useFileComponent } from "@sutradhar/ui/context/file"
 import { shouldMarkBoundaryGesture, normalizeWheelDelta } from "@/pages/session/message-gesture"
 import { SessionContextUsage } from "@/components/session-context-usage"
+import { DialogSessionTokens } from "@/components/dialog-session-tokens"
+import { PostAnswerSponsoredCard, ThinkingAdStrip } from "@/components/ads/ad-slots"
+import { openProUpgradeDialog } from "@/components/dialog-pro-upgrade"
+import { SutradharHandDrawnLogo } from "@/components/sutradhar-logo"
+import { useSutradharEntitlement } from "@/context/entitlement"
+import { openAdExternal } from "@/services/adviverse/client"
+import { isProUpgradeRequiredError } from "@/utils/server-errors"
 import { useDialog } from "@sutradhar/ui/context/dialog"
 import { useLanguage } from "@/context/language"
 import { useSessionKey } from "@/pages/session/session-layout"
@@ -129,15 +136,36 @@ const markBoundaryGesture = (input: {
   }
 }
 
-function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean }) {
+function TimelineThinkingRow(props: {
+  userMessageID?: string
+  reasoningHeading?: string
+  showReasoningSummaries: boolean
+  onEnableLiveThinking?: () => void
+}) {
   const language = useLanguage()
 
   return (
-    <div data-slot="session-turn-thinking">
-      <TextShimmer text={language.t("ui.sessionTurn.status.thinking")} />
-      <Show when={!props.showReasoningSummaries}>
-        <TextReveal text={props.reasoningHeading} class="session-turn-thinking-heading" travel={25} duration={700} />
-      </Show>
+    <div data-slot="session-turn-thinking" class="flex flex-col items-start">
+      <div data-slot="session-turn-thinking-pill">
+        <SutradharHandDrawnLogo size={26} animated tone="cobalt" />
+        <div data-slot="session-turn-thinking-copy">
+          <TextShimmer text={language.t("ui.sessionTurn.status.thinking")} />
+          <Show when={!props.showReasoningSummaries && props.reasoningHeading}>
+            <TextReveal text={props.reasoningHeading} class="session-turn-thinking-heading" travel={25} duration={700} />
+          </Show>
+        </div>
+        <Show when={!props.showReasoningSummaries && props.onEnableLiveThinking}>
+          <button
+            type="button"
+            data-slot="session-turn-thinking-toggle"
+            onClick={() => props.onEnableLiveThinking?.()}
+            title="Watch the model's thinking stream smoothly live"
+          >
+            Stream thinking
+          </button>
+        </Show>
+      </div>
+      <ThinkingAdStrip turnKey={props.userMessageID} />
     </div>
   )
 }
@@ -275,12 +303,45 @@ export function MessageTimeline(props: {
 
   const [listRoot, setListRoot] = createSignal<HTMLDivElement>()
   const sessionID = createMemo(() => params.id)
-  const sessionStatus = createMemo(() => {
+  const rawSessionStatus = createMemo(() => {
     const id = sessionID()
     if (!id) return idle
     return sync().data.session_status[id] ?? idle
   })
   const sessionMessages = createMemo(() => (sessionID() ? (sync().data.message[sessionID()!] ?? []) : []))
+  const latestTurnCompleted = createMemo(() => {
+    const msgs = sessionMessages()
+    const lastUser = msgs.findLast((m) => m.role === "user")
+    if (!lastUser) return false
+    const assistants = msgs.filter(
+      (m): m is AssistantMessage => m.role === "assistant" && m.parentID === lastUser.id,
+    )
+    const latest = assistants.at(-1)
+    if (!latest || typeof latest.time?.completed !== "number") return false
+    const parts = sync().data.part[latest.id] ?? emptyParts
+    const hasRunningTools = parts.some(
+      (part) => part.type === "tool" && (part.state.status === "pending" || part.state.status === "running"),
+    )
+    if (hasRunningTools) return false
+    return Boolean(
+      latest.error ||
+        (typeof latest.finish === "string" &&
+          latest.finish.length > 0 &&
+          !["tool-calls", "tool_use", "unknown"].includes(latest.finish)),
+    )
+  })
+  const sessionStatus = createMemo(() => {
+    const current = rawSessionStatus()
+    if (current.type === "busy" && latestTurnCompleted()) return idle
+    return current
+  })
+  createEffect(() => {
+    const id = sessionID()
+    if (!id) return
+    if (rawSessionStatus().type === "busy" && latestTurnCompleted()) {
+      sync().set("session_status", id, idle)
+    }
+  })
   const projectedMessages = createMemo(() => {
     const id = sessionID()
     if (!id) return []
@@ -311,7 +372,7 @@ export function MessageTimeline(props: {
     if (!id) return emptyMessages
     return sync().data.message[id] ?? emptyMessages
   })
-  const parentTitle = createMemo(() => sessionTitle(parent()?.title) ?? language.t("command.session.new"))
+  const parentTitle = createMemo(() => sessionTitle(parent()?.title) ?? "Naming chat…")
   const getMsgParts = (msgId: string) => sync().data.part[msgId] ?? emptyParts
   const getMsgPart = (messageID: string, partID: string) => getMsgParts(messageID).find((part) => part.id === partID)
   const childTaskDescription = createMemo(() => {
@@ -329,6 +390,19 @@ export function MessageTimeline(props: {
     if (value) return value
     return language.t("command.session.new")
   })
+  const entitlement = useSutradharEntitlement()
+  let timelinePlatform: ReturnType<typeof usePlatform> | undefined
+  try {
+    timelinePlatform = usePlatform()
+  } catch {
+    timelinePlatform = undefined
+  }
+  let timelineDialog: ReturnType<typeof useDialog> | undefined
+  try {
+    timelineDialog = useDialog()
+  } catch {
+    timelineDialog = undefined
+  }
   const showHeader = createMemo(() => !!(titleValue() || parentID()))
   const projection = createTimelineProjection({
     messages: sessionMessages,
@@ -338,6 +412,8 @@ export function MessageTimeline(props: {
     status: sessionStatus,
     showReasoningSummaries: settings.general.showReasoningSummaries,
     inlineComments: settings.general.newLayoutDesigns,
+    includeSponsored: () => entitlement.shouldShowAds(),
+    sponsoredCooldown: () => entitlement.adConfig().behavior.postAnswerTurnCooldown,
   })
   const activeMessageID = projection.activeMessageID
   const assistantMessagesByParent = projection.assistantMessagesByParent
@@ -409,7 +485,7 @@ export function MessageTimeline(props: {
   }
 
   const [toolOpen, setToolOpen] = createStore<Record<string, boolean | undefined>>(cached?.toolOpen ?? {})
-  const [renderOverscan, setRenderOverscan] = createSignal(initialMeasurements?.length || coldBottomMount ? 6 : 20)
+  const [renderOverscan, setRenderOverscan] = createSignal(initialMeasurements?.length || coldBottomMount ? 4 : 10)
   let resizePinnedIndexes: number[] = []
   let resizePinFrame: number | undefined
   let virtualContent: HTMLDivElement | undefined
@@ -442,7 +518,8 @@ export function MessageTimeline(props: {
     get scrollMargin() {
       return showHeader() ? 64 : 0
     },
-    overscan: 50,
+    overscan: 12,
+    paddingStart: 28,
     paddingEnd: 64,
     rangeExtractor: (range) => {
       const id = activeMessageID()
@@ -496,7 +573,17 @@ export function MessageTimeline(props: {
   const virtualItemByKey = createMemo(
     () => new Map(virtualizer.getVirtualItems().map((item) => [item.key, item] as const)),
   )
-  const virtualRowKeys = createMemo(() => virtualizer.getVirtualItems().map((item) => item.key as string))
+  const virtualRowKeys = createMemo(() => {
+    const seen = new Set<string>()
+    const keys: string[] = []
+    for (const item of virtualizer.getVirtualItems()) {
+      const key = item.key as string
+      if (seen.has(key)) continue
+      seen.add(key)
+      keys.push(key)
+    }
+    return keys
+  })
   createEffect(() => {
     props.setRevealMessage?.((id) => {
       const index = messageRowIndex().get(id)
@@ -888,7 +975,7 @@ export function MessageTimeline(props: {
 
   function DialogDeleteSession(props: { sessionID: string }) {
     const name = createMemo(
-      () => sessionTitle(sync().session.get(props.sessionID)?.title) ?? language.t("command.session.new"),
+      () => sessionTitle(sync().session.get(props.sessionID)?.title) ?? "Untitled chat",
     )
     const handleDelete = async () => {
       await deleteSession(props.sessionID)
@@ -1184,8 +1271,13 @@ export function MessageTimeline(props: {
           <TimelineRowFrame row={thinkingRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <TimelineThinkingRow
+                userMessageID={thinkingRow().userMessageID}
                 reasoningHeading={thinkingRow().reasoningHeading}
                 showReasoningSummaries={settings.general.showReasoningSummaries()}
+                onEnableLiveThinking={() => {
+                  settings.general.setStreamThinking(true)
+                  settings.general.setShowReasoningSummaries(true)
+                }}
               />
             </div>
           </TimelineRowFrame>
@@ -1213,12 +1305,73 @@ export function MessageTimeline(props: {
       }
       case "Error": {
         const errorRow = row as Accessor<TimelineRowByTag<"Error">>
+        const needsPro = () => isProUpgradeRequiredError(errorRow().text)
         return (
           <TimelineRowFrame row={errorRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <Card variant="error" class="error-card">
-                {errorRow().text}
+                <div class="flex flex-wrap items-center justify-between gap-2.5">
+                  <span>{errorRow().text}</span>
+                  <Show when={needsPro()}>
+                    <button
+                      type="button"
+                      class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:brightness-105"
+                      onClick={() => {
+                        if (timelineDialog) {
+                          openProUpgradeDialog(timelineDialog, {
+                            modelName: "this Pro model",
+                            reason: errorRow().text,
+                          })
+                          return
+                        }
+                        openAdExternal(
+                          entitlement.state().upgradeUrl,
+                          timelinePlatform?.openExternalDirect ?? timelinePlatform?.openExternal,
+                        )
+                      }}
+                    >
+                      <span>Upgrade to Pro ↗</span>
+                    </button>
+                  </Show>
+                </div>
               </Card>
+            </div>
+          </TimelineRowFrame>
+        )
+      }
+      case "Sponsored": {
+        const sponsoredRow = row as Accessor<TimelineRowByTag<"Sponsored">>
+        const turnTexts = () => {
+          const uid = sponsoredRow().userMessageID
+          const all = sessionMessages()
+          let endIdx = -1
+          for (let i = 0; i < all.length; i++) {
+            const m = all[i]
+            if (m.id === uid || (m.role === "assistant" && m.parentID === uid)) {
+              endIdx = i
+            }
+          }
+          const windowMsgs = endIdx >= 0 ? all.slice(Math.max(0, endIdx - 5), endIdx + 1) : []
+          const texts: Array<{ role: string; content: string }> = []
+          for (const msg of windowMsgs) {
+            const joined = getMsgParts(msg.id)
+              .filter((part): part is Extract<typeof part, { type: "text" }> => part.type === "text" && Boolean(part.text))
+              .map((part) => part.text)
+              .join("\n")
+            if (joined) {
+              texts.push({ role: msg.role, content: joined })
+            }
+          }
+          return texts.slice(-6)
+        }
+        return (
+          <TimelineRowFrame row={sponsoredRow}>
+            <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
+              <PostAnswerSponsoredCard
+                turnID={sponsoredRow().userMessageID}
+                messages={turnTexts}
+                onSizeChange={onSizeChange}
+              />
             </div>
           </TimelineRowFrame>
         )
@@ -1267,13 +1420,13 @@ export function MessageTimeline(props: {
         data-timeline-key={props.rowKey}
         style={{
           position: "absolute",
-          top: `${item().start - (showHeader() ? 64 : 0)}px`,
+          top: `${Math.round(item().start) - (showHeader() ? 64 : 0)}px`,
           left: "0",
           width: "100%",
-          height: `${item().size}px`,
+          height: `${Math.ceil(item().size)}px`,
           overflow: "clip",
-          // Rounded virtual measurements can otherwise clip a framed row's outer paint.
-          "overflow-clip-margin": row()._tag === "TurnGap" ? undefined : "0.5px",
+          // Integer pixel clip margin avoids subpixel border/text softness on Windows DPI scaling.
+          "overflow-clip-margin": row()._tag === "TurnGap" ? undefined : "1px",
         }}
       >
         <div
@@ -1299,14 +1452,12 @@ export function MessageTimeline(props: {
   return (
     <div class="relative w-full h-full min-w-0">
       <div
-        class="absolute left-1/2 -translate-x-1/2 z-20 pointer-events-none transition-all duration-200 ease-out"
+        class="absolute left-1/2 -translate-x-1/2 z-20 pointer-events-none transition-opacity duration-200 ease-out"
         classList={{
           "bottom-8": settings.general.newLayoutDesigns(),
           "bottom-6": !settings.general.newLayoutDesigns(),
-          "opacity-100 translate-y-0 scale-100": props.scroll.overflow && props.scroll.jump,
-          "opacity-0 translate-y-2 pointer-events-none": !props.scroll.overflow || !props.scroll.jump,
-          "scale-[0.8]": (!props.scroll.overflow || !props.scroll.jump) && settings.general.newLayoutDesigns(),
-          "scale-95": (!props.scroll.overflow || !props.scroll.jump) && !settings.general.newLayoutDesigns(),
+          "opacity-100": props.scroll.overflow && props.scroll.jump,
+          "opacity-0 pointer-events-none": !props.scroll.overflow || !props.scroll.jump,
         }}
       >
         <Show
@@ -1319,7 +1470,7 @@ export function MessageTimeline(props: {
               onClick={props.onResumeScroll}
             >
               <div
-                class="flex items-center justify-center w-8 h-6 rounded-[6px] border border-border-weaker-base bg-[color-mix(in_srgb,var(--surface-raised-stronger-non-alpha)_80%,transparent)] backdrop-blur-[0.75px] transition-colors group-hover:border-[var(--border-weak-base)] group-hover:[--icon-base:var(--icon-hover)]"
+                class="flex items-center justify-center w-8 h-6 rounded-[6px] border border-border-weaker-base bg-[var(--surface-raised-stronger-non-alpha)] transition-colors group-hover:border-[var(--border-weak-base)] group-hover:[--icon-base:var(--icon-hover)]"
                 style={{
                   "box-shadow":
                     "0 51px 60px 0 rgba(0,0,0,0.10), 0 15px 18px 0 rgba(0,0,0,0.12), 0 6.386px 7.513px 0 rgba(0,0,0,0.12), 0 2.31px 2.717px 0 rgba(0,0,0,0.20)",
@@ -1333,9 +1484,9 @@ export function MessageTimeline(props: {
           <button
             type="button"
             aria-label={language.t("session.messages.jumpToLatest")}
-            class="pointer-events-auto flex items-center justify-center w-8 h-7 px-2 py-1.5 rounded-lg border-none cursor-pointer text-v2-text-text-base backdrop-blur-[2px]"
+            class="pointer-events-auto flex items-center justify-center w-8 h-7 px-2 py-1.5 rounded-lg border-none cursor-pointer text-v2-text-text-base"
             style={{
-              background: "color-mix(in srgb, var(--v2-background-bg-base) 92%, transparent)",
+              background: "var(--v2-background-bg-base)",
               "box-shadow": "var(--v2-elevation-raised), 0px 2px 8px var(--v2-background-bg-base)",
             }}
             onClick={props.onResumeScroll}
@@ -1474,6 +1625,12 @@ export function MessageTimeline(props: {
                       "gap-3": !settings.general.newLayoutDesigns(),
                     }}
                   >
+                    <Show when={sessionStatus().type !== "idle"}>
+                      <div data-slot="session-generating-pill" aria-live="polite" title="Sutradhar is generating a response">
+                        <SutradharHandDrawnLogo size={18} animated tone="cobalt" />
+                        <span>Weaving…</span>
+                      </div>
+                    </Show>
                     <SessionContextUsage
                       placement="bottom"
                       buttonAppearance={settings.general.newLayoutDesigns() ? "v2" : "default"}
@@ -1546,6 +1703,11 @@ export function MessageTimeline(props: {
                                 <DropdownMenu.Item onSelect={() => exportSession(id)}>
                                   <DropdownMenu.ItemLabel>{language.t("common.export")}</DropdownMenu.ItemLabel>
                                 </DropdownMenu.Item>
+                                <DropdownMenu.Item
+                                  onSelect={() => dialog.show(() => <DialogSessionTokens sessionID={id} />)}
+                                >
+                                  <DropdownMenu.ItemLabel>Token usage</DropdownMenu.ItemLabel>
+                                </DropdownMenu.Item>
                                 <DropdownMenu.Item onSelect={() => void sessionArchive.archive(id)}>
                                   <DropdownMenu.ItemLabel>{language.t("common.archive")}</DropdownMenu.ItemLabel>
                                 </DropdownMenu.Item>
@@ -1583,7 +1745,7 @@ export function MessageTimeline(props: {
                           />
                           <MenuV2.Portal>
                             <MenuV2.Content
-                              style={{ width: "120px", "min-width": "120px" }}
+                              style={{ "min-width": "152px" }}
                               onCloseAutoFocus={(event) => {
                                 if (title.pendingRename) {
                                   event.preventDefault()
@@ -1619,6 +1781,14 @@ export function MessageTimeline(props: {
                               </Show>
                               <MenuV2.Item onSelect={() => exportSession(id)}>
                                 {language.t("common.export")}...
+                              </MenuV2.Item>
+                              <MenuV2.Item
+                                onSelect={() => {
+                                  setTitle("menuOpen", false)
+                                  dialog.show(() => <DialogSessionTokens sessionID={id} />)
+                                }}
+                              >
+                                Token usage...
                               </MenuV2.Item>
                               <MenuV2.Item onSelect={() => void sessionArchive.archive(id)}>
                                 {language.t("common.archive")}
@@ -1836,8 +2006,8 @@ export function MessageTimeline(props: {
             <div
               data-timeline-row="bottom-spacer"
               aria-hidden="true"
-              class="h-16 absolute top-0 left-0 w-full"
-              style={{ transform: `translateY(${virtualizer.getTotalSize() - 64}px)` }}
+              class="h-16 absolute left-0 w-full"
+              style={{ top: `${Math.round(virtualizer.getTotalSize() - 64)}px` }}
             />
           </Show>
         </div>

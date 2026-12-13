@@ -12,6 +12,8 @@ import { setForceFocus } from "./debug"
 import { assertAttachmentBudget, createPickedFileAuthorizations } from "./attachment-picker"
 import { getStore, removeStoreFileIfEmpty } from "./store"
 import {
+  clearInbuiltBrowserData,
+  getInbuiltBrowserCookieCount,
   getPinchZoomEnabled,
   getWindowID,
   openExternalURL,
@@ -20,10 +22,31 @@ import {
   setTitlebar,
   updateTitlebar,
 } from "./windows"
+import {
+  deleteInbuiltBrowserCookie,
+  detectCdpEndpoint,
+  detectDefaultBrowserProfiles,
+  importInbuiltBrowserCookies,
+  importProfileBookmarksAndHistory,
+  launchBrowserForCdpSync,
+  listInbuiltBrowserCookies,
+  parseCookieTextOrJson,
+  registerInbuiltBrowserTabs,
+  setInbuiltBrowserCookie,
+  syncCookiesFromCdp,
+} from "./inbuilt-browser"
 import type { UpdaterController } from "./updater-controller"
 import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { createDesktopDraftStore } from "./draft-store"
 import { nativeT } from "./native-translations"
+import {
+  clearAgentMemoryStore,
+  deleteAgentMemoryItem,
+  getGlobalTokenAnalytics,
+  loadAgentMemoryPayload,
+  searchLocalChatRag,
+  upsertAgentMemoryItem,
+} from "./studio-data"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -56,6 +79,29 @@ type Deps = {
     status: () => Promise<unknown>
     stop: () => Promise<void>
     start: () => Promise<unknown>
+    pause?: (reason?: string) => Promise<unknown>
+    resume?: () => Promise<unknown>
+    clearAudit?: () => Promise<unknown>
+    capturePreview?: () => Promise<unknown>
+    captureLiveFrame?: (maxWidth?: number, quality?: number) => Promise<unknown>
+    executeLiveTool?: (name: string, args?: Record<string, unknown>) => Promise<unknown>
+  }
+  pet?: {
+    open: (config?: Record<string, unknown>) => unknown
+    close: () => unknown
+    toggle: (config?: Record<string, unknown>) => unknown
+    status: () => unknown
+    setConfig: (config: Record<string, unknown>) => unknown
+    syncSize?: (width: number, height: number) => void
+    publishFeed: (feed: Record<string, unknown>) => void
+    sendPrompt: (text: string, source: "text" | "voice") => void
+    sendAction: (action: "stop_generation" | "open_studio" | "focus_main" | "pause_cu" | "resume_cu") => void
+  }
+  petVoice?: {
+    health: () => Promise<unknown>
+    synthesize: (input: { text: string; designId?: string; rate?: number; voiceName?: string }) => Promise<unknown>
+    startListen: () => Promise<unknown>
+    stopListen: () => Promise<unknown>
   }
 }
 
@@ -119,6 +165,80 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("computer-use-status", () => deps.computerUse?.status() ?? { ready: false })
   ipcMain.handle("computer-use-start", () => deps.computerUse?.start())
   ipcMain.handle("computer-use-stop", () => deps.computerUse?.stop())
+  ipcMain.handle("computer-use-pause", (_event: IpcMainInvokeEvent, reason?: string) =>
+    deps.computerUse?.pause?.(reason) ?? { paused: true },
+  )
+  ipcMain.handle("computer-use-resume", () => deps.computerUse?.resume?.() ?? { paused: false })
+  ipcMain.handle("computer-use-clear-audit", () => deps.computerUse?.clearAudit?.() ?? { cleared: true })
+  ipcMain.handle("computer-use-capture-preview", () => deps.computerUse?.capturePreview?.() ?? { ok: false })
+  ipcMain.handle(
+    "computer-use-capture-live-frame",
+    (_event: IpcMainInvokeEvent, maxWidth?: number, quality?: number) =>
+      deps.computerUse?.captureLiveFrame?.(maxWidth, quality) ?? { ok: false },
+  )
+  ipcMain.handle(
+    "computer-use-execute-live-tool",
+    (_event: IpcMainInvokeEvent, name: string, args?: Record<string, unknown>) =>
+      deps.computerUse?.executeLiveTool?.(name, args) ?? { ok: false, error: "Computer use unavailable" },
+  )
+  ipcMain.handle("pet-open", (_event: IpcMainInvokeEvent, config?: Record<string, unknown>) =>
+    deps.pet?.open(config) ?? { open: false },
+  )
+  ipcMain.handle("pet-close", () => deps.pet?.close() ?? { open: false })
+  ipcMain.handle("pet-toggle", (_event: IpcMainInvokeEvent, config?: Record<string, unknown>) =>
+    deps.pet?.toggle(config) ?? { open: false },
+  )
+  ipcMain.handle("pet-status", () => deps.pet?.status() ?? { open: false })
+  ipcMain.handle("pet-set-config", (_event: IpcMainInvokeEvent, config: Record<string, unknown>) =>
+    deps.pet?.setConfig(config) ?? { open: false },
+  )
+  ipcMain.on("pet-sync-size", (_event: IpcMainEvent, payload: { width?: number; height?: number }) => {
+    if (payload && typeof payload.width === "number" && typeof payload.height === "number") {
+      deps.pet?.syncSize?.(payload.width, payload.height)
+    }
+  })
+  ipcMain.on("pet-publish-feed", (_event: IpcMainEvent, feed: Record<string, unknown>) => {
+    if (feed && typeof feed === "object") deps.pet?.publishFeed(feed)
+  })
+  ipcMain.on("pet-send-prompt", (_event: IpcMainEvent, payload: { text?: string; source?: "text" | "voice" }) => {
+    if (payload && typeof payload.text === "string" && payload.text.trim()) {
+      deps.pet?.sendPrompt(payload.text.trim(), payload.source === "voice" ? "voice" : "text")
+    }
+  })
+  ipcMain.on(
+    "pet-send-action",
+    (_event: IpcMainEvent, payload: { action?: "stop_generation" | "open_studio" | "focus_main" | "pause_cu" | "resume_cu" }) => {
+      const action = payload?.action
+      if (!action) return
+      if (action === "pause_cu") void deps.computerUse?.pause?.("Paused from Companion Pet")
+      else if (action === "resume_cu") void deps.computerUse?.resume?.()
+      deps.pet?.sendAction(action)
+    },
+  )
+  ipcMain.handle("pet-voice-health", () => deps.petVoice?.health() ?? { ready: false, sttReady: false, voices: [] })
+  ipcMain.handle(
+    "pet-voice-synthesize",
+    (_event: IpcMainInvokeEvent, input: { text: string; designId?: string; rate?: number; voiceName?: string }) =>
+      deps.petVoice?.synthesize(input) ?? { ok: false },
+  )
+  ipcMain.handle("pet-voice-listen-start", () => deps.petVoice?.startListen() ?? { ok: false })
+  ipcMain.handle("pet-voice-listen-stop", () => deps.petVoice?.stopListen() ?? { ok: true, listening: false })
+  ipcMain.handle("agent-memory-get", () => loadAgentMemoryPayload())
+  ipcMain.handle(
+    "agent-memory-upsert",
+    (_event: IpcMainInvokeEvent, input: { kind: "observation" | "mistake" | "upgrade"; item: Record<string, unknown> }) =>
+      upsertAgentMemoryItem(input),
+  )
+  ipcMain.handle(
+    "agent-memory-delete",
+    (_event: IpcMainInvokeEvent, input: { kind: "observation" | "mistake" | "upgrade"; id: string }) =>
+      deleteAgentMemoryItem(input),
+  )
+  ipcMain.handle("agent-memory-clear", () => clearAgentMemoryStore())
+  ipcMain.handle("agent-memory-rag-search", (_event: IpcMainInvokeEvent, query: string, limit?: number) =>
+    searchLocalChatRag(query, limit),
+  )
+  ipcMain.handle("token-analytics-global", () => getGlobalTokenAnalytics())
   ipcMain.handle("store-get", (_event: IpcMainInvokeEvent, name: string, key: string) => {
     try {
       const store = getStore(name)
@@ -216,8 +336,96 @@ export function registerIpcHandlers(deps: Deps) {
     },
   )
 
-  ipcMain.on("open-external", (_event: IpcMainEvent, url: string) => {
+  ipcMain.on("open-external", (event: IpcMainEvent, url: string) => {
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send("inbuilt-browser-open-url", { url, newTab: true })
+        return
+      }
+    }
     openExternalURL(url)
+  })
+
+  ipcMain.on("open-external-direct", (_event: IpcMainEvent, url: string) => {
+    openExternalURL(url)
+  })
+
+  // Adviverse policy-compliant external click bridge: always open ad clicks in the
+  // user's system default browser (http(s) only, never inside the inbuilt webview).
+  ipcMain.handle("adviverse:openExternal", (_event: IpcMainInvokeEvent, url: unknown) => {
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return undefined
+    return shell.openExternal(url)
+  })
+
+  ipcMain.handle("inbuilt-browser-clear-data", () => clearInbuiltBrowserData())
+
+  ipcMain.handle("inbuilt-browser-cookie-count", (_event: IpcMainInvokeEvent, url?: string) =>
+    getInbuiltBrowserCookieCount(url),
+  )
+
+  ipcMain.handle("inbuilt-browser-list-cookies", (_event: IpcMainInvokeEvent, input?: { url?: string; domain?: string }) =>
+    listInbuiltBrowserCookies(input),
+  )
+
+  ipcMain.handle(
+    "inbuilt-browser-set-cookie",
+    (
+      _event: IpcMainInvokeEvent,
+      input: {
+        url?: string
+        name: string
+        value: string
+        domain?: string
+        path?: string
+        secure?: boolean
+        httpOnly?: boolean
+        sameSite?: "unspecified" | "no_restriction" | "lax" | "strict"
+        expirationDate?: number
+      },
+    ) => setInbuiltBrowserCookie(input),
+  )
+
+  ipcMain.handle("inbuilt-browser-delete-cookie", (_event: IpcMainInvokeEvent, url: string, name: string) =>
+    deleteInbuiltBrowserCookie(url, name),
+  )
+
+  ipcMain.handle("inbuilt-browser-import-cookies-text", (_event: IpcMainInvokeEvent, raw: string) => {
+    const parsed = parseCookieTextOrJson(raw)
+    return importInbuiltBrowserCookies(
+      parsed.map((item: Record<string, unknown>) => ({
+        name: String(item.name ?? ""),
+        value: String(item.value ?? ""),
+        domain: typeof item.domain === "string" ? item.domain : undefined,
+        url: typeof item.url === "string" ? item.url : undefined,
+        path: typeof item.path === "string" ? item.path : "/",
+        secure: Boolean(item.secure),
+        httpOnly: Boolean(item.httpOnly),
+        sameSite: typeof item.sameSite === "string" ? item.sameSite : "unspecified",
+        expirationDate: typeof item.expirationDate === "number" ? item.expirationDate : undefined,
+      })),
+    )
+  })
+
+  ipcMain.handle("inbuilt-browser-detect-profiles", () => detectDefaultBrowserProfiles())
+
+  ipcMain.handle("inbuilt-browser-import-profile", (_event: IpcMainInvokeEvent, profilePath: string) =>
+    importProfileBookmarksAndHistory(profilePath),
+  )
+
+  ipcMain.handle("inbuilt-browser-detect-cdp", () => detectCdpEndpoint())
+
+  ipcMain.handle("inbuilt-browser-sync-cdp-cookies", (_event: IpcMainInvokeEvent, port?: number) =>
+    syncCookiesFromCdp(port ?? 9222),
+  )
+
+  ipcMain.handle(
+    "inbuilt-browser-launch-cdp-sync",
+    (_event: IpcMainInvokeEvent, input: { executablePath?: string; profileDir?: string; port?: number }) =>
+      launchBrowserForCdpSync(input),
+  )
+
+  ipcMain.on("inbuilt-browser-register-tabs", (_event: IpcMainEvent, payload: any) => {
+    registerInbuiltBrowserTabs(payload)
   })
 
   ipcMain.on("open-local-file", (_event: IpcMainEvent, url: string) => {
@@ -229,7 +437,7 @@ export function registerIpcHandlers(deps: Deps) {
     await new Promise<void>((resolve, reject) => {
       const [cmd, args] =
         process.platform === "darwin" ? (["open", ["-a", app, path]] as const) : ([app, [path]] as const)
-      execFile(cmd, args, (err) => (err ? reject(err) : resolve()))
+      execFile(cmd, args, { windowsHide: true }, (err) => (err ? reject(err) : resolve()))
     })
   })
 

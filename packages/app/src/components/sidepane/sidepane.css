@@ -10,13 +10,13 @@
 .workspace-sidebar {
   --workspace-sidebar-rail: 46px;
   --workspace-sidebar-panel: 286px;
-  --workspace-sidebar-duration: 210ms;
-  --workspace-sidebar-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --workspace-sidebar-shell-surface: color-mix(in srgb, var(--v2-background-bg-base) 72%, var(--v2-background-bg-deep) 28%);
-  --workspace-sidebar-panel-surface: color-mix(in srgb, var(--v2-background-bg-base) 96%, #d8efff 4%);
-  --workspace-sidebar-hover-surface: color-mix(in srgb, #4a88c7 10%, transparent);
-  --workspace-sidebar-active-surface: color-mix(in srgb, #3b7ec2 15%, transparent);
-  --workspace-sidebar-accent: color-mix(in srgb, var(--v2-icon-icon-accent) 78%, #63b6e9 22%);
+  --workspace-sidebar-duration: 195ms;
+  --workspace-sidebar-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --workspace-sidebar-shell-surface: var(--v2-background-bg-base, #ffffff);
+  --workspace-sidebar-panel-surface: var(--v2-background-bg-base, #ffffff);
+  --workspace-sidebar-hover-surface: rgba(15, 23, 42, 0.045);
+  --workspace-sidebar-active-surface: rgba(37, 99, 235, 0.09);
+  --workspace-sidebar-accent: var(--v2-icon-icon-accent, #2563eb);
   position: relative;
   display: flex;
   flex: 0 0 auto;
@@ -27,19 +27,64 @@
   min-inline-size: 0;
   min-block-size: 0;
   overflow: clip;
-  border: 1px solid rgba(28, 76, 126, 0.18);
-  border-radius: 18px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 16px;
   background: var(--workspace-sidebar-shell-surface);
   box-shadow:
-    0 2px 5px rgba(15, 42, 74, 0.08),
-    0 12px 28px -6px rgba(15, 42, 74, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 6px 18px -10px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
   color: var(--v2-text-text-base);
   font-family: var(--v2-font-family-sans);
   font-size: 13px;
   line-height: 1.45;
   text-align: start;
   transition: inline-size var(--workspace-sidebar-duration) var(--workspace-sidebar-ease);
+}
+
+/* Mild, continuous top-edge ambient sheen — strictly GPU-composited, zero text blur */
+.workspace-sidebar::before,
+[data-component="ide-explorer-sidebar"]::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 2px;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(37, 99, 235, 0.16) 30%,
+    rgba(96, 165, 250, 0.24) 50%,
+    rgba(99, 102, 241, 0.15) 70%,
+    transparent 100%
+  );
+  background-size: 220% 100%;
+  animation: workspace-sidebar-rim-glide 12s ease-in-out infinite alternate;
+}
+
+.workspace-sidebar::after,
+[data-component="ide-explorer-sidebar"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(
+    130% 38% at 50% 0%,
+    rgba(148, 163, 184, 0.08) 0%,
+    rgba(147, 197, 253, 0.04) 48%,
+    transparent 76%
+  );
+  animation: workspace-sidebar-aura-breathe 10s ease-in-out infinite alternate;
+}
+
+.workspace-sidebar > *,
+[data-component="ide-explorer-sidebar"] > * {
+  position: relative;
+  z-index: 1;
 }
 
 .workspace-sidebar[data-open="true"] {
@@ -131,6 +176,15 @@
   border-inline-start: 1px solid var(--v2-border-border-muted);
   border-radius: 17px;
   background: var(--workspace-sidebar-panel-surface);
+}
+
+.workspace-sidebar__tree-zone {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: hidden;
 }
 
 .workspace-sidebar__header {
@@ -227,7 +281,34 @@
   min-block-size: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 4px 8px 14px;
+  scrollbar-gutter: stable;
+  padding: 4px 8px 36px;
+}
+
+/* Keep the narrow sidebar scrollbar ultra-slim and quiet (reserve the ruler scrollbar for the main chat stage) */
+.workspace-sidebar__scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.workspace-sidebar__scroll::-webkit-scrollbar-track {
+  border: 0;
+  background: transparent;
+}
+
+.workspace-sidebar__scroll::-webkit-scrollbar-thumb {
+  border: 1.5px solid transparent;
+  border-radius: 9999px;
+  background-clip: padding-box;
+  background-image: none;
+  background-color: rgba(41, 101, 157, 0.22);
+  box-shadow: none;
+}
+
+.workspace-sidebar__scroll::-webkit-scrollbar-thumb:hover {
+  border: 1px solid transparent;
+  background-image: none;
+  background-color: rgba(41, 101, 157, 0.38);
+  box-shadow: none;
 }
 
 .workspace-sidebar__section-label {
@@ -240,6 +321,7 @@
 }
 
 .workspace-sidebar__project {
+  contain: layout style;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -288,15 +370,23 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--v2-icon-icon-muted);
+  color: #3b82f6;
+  transition: color 140ms ease;
+}
+
+.workspace-sidebar__project-header:hover .workspace-sidebar__project-mark {
+  color: #1d4ed8;
 }
 
 .workspace-sidebar__project-count {
   flex: 0 0 auto;
-  padding-inline: 5px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--v2-text-text-faint);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.11);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #1e5aa8;
 }
 
 .workspace-sidebar__row-actions {
@@ -374,6 +464,7 @@
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
+  will-change: grid-template-rows, opacity;
   transition:
     grid-template-rows var(--workspace-sidebar-duration) var(--workspace-sidebar-ease),
     opacity var(--workspace-sidebar-duration) ease;
@@ -408,9 +499,11 @@
 }
 
 .workspace-sidebar__session {
+  contain: layout style;
   min-inline-size: 0;
-  border-radius: 8px;
-  transition: background-color 110ms ease;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .workspace-sidebar__session:hover {
@@ -419,9 +512,12 @@
 
 .workspace-sidebar__session[data-active="true"] {
   background: var(--workspace-sidebar-active-surface);
+  border-color: rgba(59, 130, 246, 0.22);
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.65);
 }
 
 .workspace-sidebar__session-row {
+  position: relative;
   display: flex;
   align-items: center;
   min-inline-size: 0;
@@ -455,6 +551,11 @@
   color: inherit;
 }
 
+.workspace-sidebar__session-row:is(:hover, :focus-within, :has([aria-expanded="true"], [data-expanded]))
+  .workspace-sidebar__session-link {
+  padding-inline-end: 30px;
+}
+
 .workspace-sidebar__session:hover .workspace-sidebar__session-link {
   color: var(--v2-text-text-base);
 }
@@ -470,28 +571,30 @@
   block-size: 5px;
   border-radius: 999px;
   background: transparent;
+  transition: background-color 200ms ease, opacity 200ms ease;
 }
 
 .workspace-sidebar__session[data-active="true"] .workspace-sidebar__active-dot {
   background: var(--workspace-sidebar-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--workspace-sidebar-accent) 22%, transparent);
+  animation: workspace-sidebar-active-pulse 3.6s ease-in-out infinite;
 }
 
 .workspace-sidebar__session-menu {
-  inline-size: 0;
+  position: absolute;
+  inset-inline-end: 3px;
+  inline-size: 26px;
   block-size: 26px;
-  overflow: hidden;
   opacity: 0;
   pointer-events: none;
   transition:
     opacity 110ms ease,
-    inline-size 110ms ease;
+    background-color 110ms ease;
 }
 
 .workspace-sidebar__session-row:is(:hover, :focus-within) .workspace-sidebar__session-menu,
 .workspace-sidebar__session-menu[aria-expanded="true"],
 .workspace-sidebar__session-menu[data-expanded] {
-  inline-size: 26px;
-  margin-inline-end: 3px;
   opacity: 1;
   pointer-events: auto;
 }
@@ -621,8 +724,45 @@
   box-shadow: var(--v2-elevation-floating);
 }
 
+@keyframes workspace-sidebar-rim-glide {
+  0% {
+    background-position: 0% 50%;
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.86;
+  }
+  100% {
+    background-position: 100% 50%;
+    opacity: 0.48;
+  }
+}
+
+@keyframes workspace-sidebar-aura-breathe {
+  0% {
+    opacity: 0.32;
+  }
+  100% {
+    opacity: 0.78;
+  }
+}
+
+@keyframes workspace-sidebar-active-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .workspace-sidebar,
+  .workspace-sidebar::before,
+  .workspace-sidebar::after,
+  [data-component="ide-explorer-sidebar"]::before,
+  [data-component="ide-explorer-sidebar"]::after,
   .workspace-sidebar *,
   .workspace-sidebar *::before,
   .workspace-sidebar *::after {

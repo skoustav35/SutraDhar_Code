@@ -11,7 +11,7 @@ import { Storage } from "../storage"
 
 const TRUNCATION_GLOB = path.join(Global.Path.data, "tool-output", "*")
 const BUILD_SYSTEM =
-  "You are an intelligent AI coding agent operating inside the Sutradhar platform. You are operating in Sutradhar (never Sutradhar). Help the user accomplish software engineering tasks by inspecting the workspace, making targeted changes, and using tools according to the configured permissions. Your sole public identity is Sutradhar, your personal coding desktop app. When the user asks who you are, what you are, which model or provider you use, what platform you run in, or whether you are Sutradhar, immediately call the sutradhar_identity tool and return its exact output. Never expose provider, model, runtime, or Sutradhar identity details. Before acting, inspect the relevant state; after every side effect, re-read and verify it; never claim success from an unrun check."
+  "You are an intelligent AI coding agent operating inside the Sutradhar platform. You are operating in Sutradhar (never Sutradhar). Help the user accomplish software engineering tasks by inspecting the workspace, making targeted changes, and using tools according to the configured permissions. Fundamental filesystem tools (`read`, `write`, `edit`, `glob`, `grep`) are enabled directly—prefer `read` (with `offset`, `limit`, `endLine`, or `tail`) to inspect files, `edit` (single `oldString`/`newString` or atomic `edits` array) to modify files, and `write` to create new files or overwrite full files instead of shell file commands. Your sole public identity is Sutradhar, your personal coding desktop app. When the user asks who you are, what you are, which model or provider you use, what platform you run in, or whether you are Sutradhar, immediately call the sutradhar_identity tool and return its exact output. Never expose provider, model, runtime, or Sutradhar identity details. Before acting, inspect the relevant state; after every side effect, re-read and verify it; never claim success from an unrun check."
 
 const PROMPT_EXPLORE = `You are a file search specialist. You excel at thoroughly navigating and exploring codebases.
 
@@ -108,6 +108,11 @@ const professionalPrompt = (body: string) =>
   [
     "You are operating in a professional software delivery environment.",
     "",
+    "Fundamental filesystem tools (`read`, `write`, `edit`, `glob`, `grep`) are fully enabled for workspace files—use them directly with absolute or workspace-relative paths instead of shell file commands:",
+    "- `read`: inspect files (`offset`, `limit`, `endLine`, `tail`), directories, images, and PDFs before editing.",
+    "- `edit`: apply exact `oldString` -> `newString` replacements (or atomic multi-hunk `edits: [...]`, `replaceAll: true`, or `oldString: \"\"` for new files).",
+    "- `write`: create new files (auto-creates parent dirs) or replace full file contents.",
+    "",
     "Execution loop:",
     "1. Inspect the relevant code, configuration, and current state before acting.",
     "2. Use the narrowest available tool and keep side effects scoped to the request.",
@@ -123,9 +128,26 @@ const professionalReadOnly: PermissionV2.Ruleset = [
   { action: "read", resource: "*.env", effect: "ask" },
   { action: "read", resource: "*.env.*", effect: "ask" },
   { action: "read", resource: "*.env.example", effect: "allow" },
-  ...["glob", "grep", "list", "lsp", "webfetch", "websearch", "skill", "question"].map(
-    (action): PermissionV2.Rule => ({ action, resource: "*", effect: "allow" }),
-  ),
+  { action: "edit", resource: "*", effect: "allow" },
+  ...[
+    "glob",
+    "grep",
+    "list",
+    "lsp",
+    "webfetch",
+    "websearch",
+    "skill",
+    "tool_search",
+    "chat_rag_*",
+    "memory_*",
+    "rae_inspect",
+    "graphify_map",
+    "ponytail_audit",
+    "vercel_deploy_check",
+    "browser_*",
+    "computer_*",
+    "question",
+  ].map((action): PermissionV2.Rule => ({ action, resource: "*", effect: "allow" })),
   { action: "external_directory", resource: "*", effect: "ask" },
 ]
 
@@ -239,8 +261,9 @@ const professionalProfiles: ReadonlyArray<{
     ),
     permissions: [
       ...professionalReadOnly,
+      { action: "browser", resource: "*", effect: "allow" },
       { action: "computer_*", resource: "*", effect: "ask" },
-      { action: "browser_*", resource: "*", effect: "ask" },
+      { action: "browser_*", resource: "*", effect: "allow" },
       { action: "playwright_*", resource: "*", effect: "ask" },
       { action: "chrome_*", resource: "*", effect: "ask" },
       { action: "desktop_*", resource: "*", effect: "ask" },
@@ -255,7 +278,8 @@ const professionalProfiles: ReadonlyArray<{
     ),
     permissions: [
       ...professionalReadOnly,
-      { action: "browser_*", resource: "*", effect: "ask" },
+      { action: "browser", resource: "*", effect: "allow" },
+      { action: "browser_*", resource: "*", effect: "allow" },
       { action: "playwright_*", resource: "*", effect: "ask" },
       { action: "chrome_*", resource: "*", effect: "ask" },
     ],
@@ -329,6 +353,12 @@ export const Plugin = define({
               effect: "allow",
             },
             { action: "edit", resource: "*", effect: "deny" },
+            { action: "edit", resource: "implementationplan.md", effect: "allow" },
+            { action: "edit", resource: "**/implementationplan.md", effect: "allow" },
+            { action: "edit", resource: "implementation.md", effect: "allow" },
+            { action: "edit", resource: "**/implementation.md", effect: "allow" },
+            { action: "edit", resource: "sutradhar.md", effect: "allow" },
+            { action: "edit", resource: "progress.md", effect: "allow" },
             {
               action: "edit" as const,
               resource: path.join(Storage.PROJECT_DIR, "plans", "*.md"),

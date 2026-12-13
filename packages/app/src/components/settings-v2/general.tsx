@@ -8,6 +8,7 @@ import { useDialog } from "@sutradhar/ui/context/dialog"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useUpdaterAction } from "../updater-action"
+import { DialogWhatsNew } from "../whats-new-panel"
 import { useSettings } from "@/context/settings"
 import { ExternalLink } from "../external-link"
 import { SettingsListV2 } from "./parts/list"
@@ -346,6 +347,23 @@ export const SettingsGeneralV2: Component<{
         </SettingsRowV2>
 
         <SettingsRowV2
+          title="Smooth live thinking stream"
+          description="Display model reasoning live in an animated thought-stream panel with smooth pacing through the standard stream pipeline."
+        >
+          <div data-action="settings-feed-stream-thinking">
+            <Switch
+              checked={settings.general.streamThinking()}
+              onChange={(checked) => {
+                settings.general.setStreamThinking(checked)
+                if (checked && !settings.general.showReasoningSummaries()) {
+                  settings.general.setShowReasoningSummaries(true)
+                }
+              }}
+            />
+          </div>
+        </SettingsRowV2>
+
+        <SettingsRowV2
           title={language.t("settings.general.row.shellToolPartsExpanded.title")}
           description={language.t("settings.general.row.shellToolPartsExpanded.description")}
         >
@@ -509,6 +527,15 @@ export const SettingsGeneralV2: Component<{
         >
           <ButtonV2 size="normal" variant="neutral" disabled={!updater.action().run} onClick={() => updater.run()}>
             {language.t(updater.action().label)}
+          </ButtonV2>
+        </SettingsRowV2>
+
+        <SettingsRowV2
+          title="What's New"
+          description="Read release notes and update highlights for Sutradhar Code"
+        >
+          <ButtonV2 size="normal" variant="neutral" onClick={() => void dialog.show(() => <DialogWhatsNew />)}>
+            View Release Notes
           </ButtonV2>
         </SettingsRowV2>
       </SettingsListV2>

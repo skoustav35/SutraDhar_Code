@@ -128,6 +128,13 @@ describe("tool parameters", () => {
         replaceAll: true,
       })
     })
+    test("accepts multi-edit array without single oldString/newString", () => {
+      const parsed = parse(Edit, {
+        filePath: "/a",
+        edits: [{ oldString: "x", newString: "y" }],
+      })
+      expect(parsed.edits?.length).toBe(1)
+    })
     test("replaceAll is optional", () => {
       const parsed = parse(Edit, { filePath: "/a", oldString: "x", newString: "y" })
       expect(parsed.replaceAll).toBeUndefined()
@@ -218,10 +225,12 @@ describe("tool parameters", () => {
     test("accepts filePath-only", () => {
       expect(parse(Read, { filePath: "/a" }).filePath).toBe("/a")
     })
-    test("accepts optional offset + limit", () => {
-      const parsed = parse(Read, { filePath: "/a", offset: 10, limit: 100 })
+    test("accepts optional offset + limit + endLine + tail", () => {
+      const parsed = parse(Read, { filePath: "/a", offset: 10, limit: 100, endLine: 50 })
       expect(parsed.offset).toBe(10)
       expect(parsed.limit).toBe(100)
+      expect(parsed.endLine).toBe(50)
+      expect(parse(Read, { filePath: "/a", tail: 25 }).tail).toBe(25)
     })
   })
 

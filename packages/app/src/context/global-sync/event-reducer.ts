@@ -23,6 +23,8 @@ const SESSION_CONTENT_EVENTS = new Set([
   "session.diff",
   "todo.updated",
   "session.status",
+  "session.idle",
+  "session.error",
   "message.updated",
   "message.removed",
   "message.part.updated",
@@ -273,11 +275,39 @@ export function applyDirectoryEvent(input: {
       }
       break
     }
+    case "session.idle":
+    case "session.error": {
+      const props = event.properties as { sessionID?: string }
+      if (props?.sessionID) {
+        input.setStore("session_status", props.sessionID, { type: "idle" })
+        scheduleSutradharCloudSync(props.sessionID, input.directory, input.store, true)
+      }
+      break
+    }
     case "message.updated": {
       const info = clean((event.properties as { info: Message }).info)
       const messages = input.store.message[info.sessionID]
       if (!messages) {
         input.setStore("message", info.sessionID, [info])
+        scheduleSutradharCloudSync(info.sessionID, input.directory, input.store, Boolean((info.time as any)?.completed))
+        break
+      }
+      const existingById = messages.findIndex((m) => m.id === info.id)
+      if (existingById >= 0) {
+        if (messageKey(messages[existingById]!) === messageKey(info)) {
+          input.setStore("message", info.sessionID, existingById, reconcile(info))
+        } else {
+          input.setStore(
+            "message",
+            info.sessionID,
+            produce((draft) => {
+              const idx = draft.findIndex((m) => m.id === info.id)
+              if (idx >= 0) draft.splice(idx, 1)
+              const insert = Binary.search(draft, messageKey(info), messageKey)
+              draft.splice(insert.index, 0, info)
+            }),
+          )
+        }
         scheduleSutradharCloudSync(info.sessionID, input.directory, input.store, Boolean((info.time as any)?.completed))
         break
       }

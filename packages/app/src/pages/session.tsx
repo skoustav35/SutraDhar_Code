@@ -48,6 +48,7 @@ import { useCommand } from "@/context/command"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
+import { setAdAgentWorking } from "@/components/ads/ad-slots"
 import { useLayout } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
 import { useNotification } from "@/context/notification"
@@ -58,7 +59,9 @@ import { useServerSDK } from "@/context/server-sdk"
 import { ServerConnection, serverName, useServer } from "@/context/server"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
-import { useTabs } from "@/context/tabs"
+import { type TabTransitionDirection, useTabs } from "@/context/tabs"
+import { useSutradharEntitlement } from "@/context/entitlement"
+import { useSutradharPet } from "@/context/pet"
 import { TerminalProvider, useTerminal } from "@/context/terminal"
 import { PromptInput } from "@/components/prompt-input"
 import { PromptInputV2Composer, usePromptInputV2Controller } from "@/components/prompt-input-v2"
@@ -337,13 +340,17 @@ function SessionRouteFrame(props: ParentProps<{ padded?: boolean }>) {
   )
 }
 
-function SessionPanelFrame(props: ParentProps<{ newLayout: boolean; raised?: boolean; appMode?: string }>) {
+function SessionPanelFrame(
+  props: ParentProps<{ newLayout: boolean; raised?: boolean; appMode?: string; transitionDirection?: TabTransitionDirection }>,
+) {
   return (
     <div
       data-slot="session-panel-frame"
       data-app-mode={props.appMode}
+      data-tab-transition={props.transitionDirection}
       classList={{
         "flex-1 min-h-0 flex flex-col": true,
+        "sutradhar-tab-stage": props.newLayout && props.transitionDirection !== undefined,
         "bg-v2-background-bg-base": props.newLayout,
         "bg-background-stronger": !props.newLayout,
         "rounded-[22px] border border-v2-border-border-base overflow-hidden": props.newLayout,
@@ -363,6 +370,8 @@ export default function Page() {
   const sync = useSync()
   const queryClient = useQueryClient()
   const dialog = useDialog()
+  const entitlement = useSutradharEntitlement()
+  const pet = useSutradharPet()
   const language = useLanguage()
   const sdk = useSDK()
   const serverSDK = useServerSDK()
@@ -372,6 +381,7 @@ export default function Page() {
   const comments = useComments()
   const command = useCommand()
   const terminal = useTerminal()
+  const appTabs = useTabs()
   const [searchParams, setSearchParams] = useSearchParams<{ prompt?: string }>()
   const location = useLocation()
   const navigate = useNavigate()
@@ -412,6 +422,139 @@ export default function Page() {
 
   const workspaceTabs = createMemo(() => layout.tabs(workspaceKey))
   const sessionPanelKey = createMemo(() => (params.id ? `${serverSDK().scope}\0${params.id}` : undefined))
+
+  // Stream live response, thinking, tool, and Computer Use updates to the Top Dock immediately
+  let lastPetPushAt = 0
+  let lastPetSig = ""
+  let lastPetMessageId = ""
+  let lastPetTextLen = 0
+  let petFlushTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    if (petFlushTimer) clearTimeout(petFlushTimer)
+  })
+
+  createEffect(() => {
+    const id = params.id
+    if (!id) return
+    const sessionData = sync().data
+    const msgs = sessionData.message[id] ?? []
+    const isBusy = sessionData.session_working(id)
+    const lastUser = msgs.findLast((m) => m.role === "user")
+    const userParts = lastUser ? (sessionData.part[lastUser.id] ?? []) : []
+    const userText = userParts
+      .filter((p) => p.type === "text")
+      .map((p) => (p as { text?: string }).text ?? "")
+      .join(" ")
+      .trim()
+
+    const assistants = lastUser ? msgs.filter((m) => m.role === "assistant" && m.parentID === lastUser.id) : []
+    const latestAssistant = assistants.at(-1)
+
+    let responseText = ""
+    let thinkingText = ""
+    let activeTool = ""
+    let activeToolTitle = ""
+    const recentTools: string[] = []
+
+    // Aggregate across all assistant messages in the active turn so tool-call turns never drop text
+    for (const assistantMsg of assistants) {
+      const parts = sessionData.part[assistantMsg.id] ?? []
+      for (const part of parts) {
+        if (part.type === "text") {
+          const chunk = ((part as { text?: string }).text ?? "")
+          if (chunk) {
+            if (responseText && !responseText.endsWith("\n") && !chunk.startsWith("\n")) {
+              responseText += "\n"
+            }
+            responseText += chunk
+          }
+        } else if (part.type === "reasoning") {
+          const r = ((part as { text?: string }).text ?? "").trim()
+          if (r) thinkingText = r
+        } else if (part.type === "tool") {
+          const st = part.state?.status
+          const title = (part.state as { title?: string })?.title || part.tool
+          if (title && recentTools[recentTools.length - 1] !== title) {
+            recentTools.push(title)
+          }
+          if (st === "pending" || st === "running") {
+            activeTool = part.tool
+            activeToolTitle = title || `Running ${part.tool}`
+          }
+        }
+      }
+    }
+
+    const errObj = (latestAssistant as { error?: unknown } | undefined)?.error
+    const errorText = errObj ? formatServerError(errObj) : undefined
+    const isComputerTool = activeTool.startsWith("computer_") || activeTool.startsWith("browser_")
+
+    const status = errorText
+      ? ("error" as const)
+      : isComputerTool
+        ? ("computer_use" as const)
+        : activeTool
+          ? ("tool" as const)
+          : isBusy && responseText.trim()
+            ? ("streaming" as const)
+            : isBusy
+              ? ("thinking" as const)
+              : responseText.trim()
+                ? ("completed" as const)
+                : ("idle" as const)
+
+    const turnMessageId = lastUser?.id ? `${lastUser.id}:${latestAssistant?.id ?? "pending"}` : latestAssistant?.id ?? ""
+    const cleanResponse = responseText.trim()
+    const sig = `${id}|${turnMessageId}|${status}|${activeTool}|${activeToolTitle}|${cleanResponse.length}|${thinkingText.length}|${errorText ?? ""}`
+    if (sig === lastPetSig) return
+    lastPetSig = sig
+
+    const payload = {
+      status,
+      messageID: lastUser?.id || latestAssistant?.id || undefined,
+      sessionID: id,
+      sessionTitle: sync().session.get(id)?.title,
+      modelName: local.model.current()?.name,
+      lastUserPrompt: userText ? userText.slice(0, 180) : undefined,
+      thinkingText: thinkingText ? thinkingText.slice(-300) : undefined,
+      activeTool: activeTool || undefined,
+      activeToolTitle: activeToolTitle || undefined,
+      recentTools: recentTools.slice(-4),
+      responseText: cleanResponse ? cleanResponse.slice(0, 6000) : undefined,
+      errorText,
+    }
+
+    const now = Date.now()
+    const isNewMessage = turnMessageId !== lastPetMessageId
+    const newlyAppearedText = lastPetTextLen === 0 && cleanResponse.length > 0
+    const hitSentenceBoundary =
+      cleanResponse.length > lastPetTextLen && /[.!?\n]\s*$/.test(cleanResponse.slice(Math.max(0, lastPetTextLen - 2)))
+    const immediate =
+      isNewMessage ||
+      newlyAppearedText ||
+      hitSentenceBoundary ||
+      status === "completed" ||
+      status === "error" ||
+      status === "computer_use" ||
+      now - lastPetPushAt >= 75
+
+    lastPetMessageId = turnMessageId
+    lastPetTextLen = cleanResponse.length
+
+    if (petFlushTimer) {
+      clearTimeout(petFlushTimer)
+      petFlushTimer = undefined
+    }
+    if (immediate) {
+      lastPetPushAt = now
+      untrack(() => pet.publishSessionFeed(payload))
+    } else {
+      petFlushTimer = setTimeout(() => {
+        lastPetPushAt = Date.now()
+        pet.publishSessionFeed(payload)
+      }, 75)
+    }
+  })
 
   createEffect(
     on(
@@ -1762,6 +1905,7 @@ export default function Page() {
         serverSync: serverSync(),
         draft: item,
         optimisticBusy: item.sessionDirectory === sdk().directory,
+        canUsePro: entitlement.canUsePro(),
       }).catch((err) => {
         setFollowup("failed", input.sessionID, input.id)
         fail(err)
@@ -2320,6 +2464,13 @@ export default function Page() {
   )
 
   createEffect(() => {
+    const statuses = sync().data.session_status
+    const anyWorking = Object.values(statuses).some((s) => s && s.type !== "idle")
+    setAdAgentWorking(anyWorking)
+  })
+  onCleanup(() => setAdAgentWorking(false))
+
+  createEffect(() => {
     const starter = (location.state as { brainstormPrompt?: string } | undefined)?.brainstormPrompt
     if (!starter || !prompt.ready() || !isChatMode()) return
     prompt.set([{ type: "text", content: starter, start: 0, end: starter.length }], starter.length)
@@ -2347,7 +2498,14 @@ export default function Page() {
             agentPane={
               settings.general.newLayoutDesigns() ? (
                 <Show when={sessionPanelKey()} keyed>
-                  {(_) => <ErrorBoundary fallback={sessionErrorFallback}>{sessionPanelContent()}</ErrorBoundary>}
+                  {(_) => (
+                    <div
+                      class="sutradhar-tab-stage flex-1 min-h-0 flex flex-col overflow-hidden"
+                      data-tab-transition={appTabs.transitionDirection()}
+                    >
+                      <ErrorBoundary fallback={sessionErrorFallback}>{sessionPanelContent()}</ErrorBoundary>
+                    </div>
+                  )}
                 </Show>
               ) : (
                 sessionPanelContent()
@@ -2368,7 +2526,7 @@ export default function Page() {
         <div
           classList={{
             "@container relative shrink-0 flex flex-col min-h-0 h-full flex-1 md:flex-none transition-[width]": true,
-            "duration-[300ms] ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width] motion-reduce:transition-none":
+            "duration-[300ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none":
               !size.active() && !ui.reviewSnap && !desktopInlineTerminalOnlyOpen(),
           }}
           style={{
@@ -2378,7 +2536,12 @@ export default function Page() {
           {settings.general.newLayoutDesigns() ? (
             <Show when={sessionPanelKey()} keyed>
               {(_) => (
-                <SessionPanelFrame newLayout raised={!!params.id} appMode={layout.appMode.current()}>
+                <SessionPanelFrame
+                  newLayout
+                  raised={!!params.id}
+                  appMode={layout.appMode.current()}
+                  transitionDirection={appTabs.transitionDirection()}
+                >
                   <ErrorBoundary fallback={sessionErrorFallback}>{sessionPanelContent()}</ErrorBoundary>
                 </SessionPanelFrame>
               )}
@@ -2429,23 +2592,23 @@ export default function Page() {
         <Show when={newSessionDesign()}>
           <Show when={rightPanelPresent()}>
             <div
-              class="min-w-0 h-full flex flex-col will-change-[transform,opacity]"
+              class="min-w-0 h-full flex flex-col"
               classList={{
-                "transition-all duration-[300ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none":
+                "transition-[opacity,transform] duration-[280ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none":
                   !size.active() && !ui.reviewSnap,
-                "flex-1 opacity-100 translate-x-0 scale-100 pointer-events-auto animate-side-panel-in":
+                "flex-1 opacity-100 transform-none pointer-events-auto animate-side-panel-in":
                   rightPanelActive(),
-                "flex-none w-0 min-w-0 max-w-0 opacity-0 translate-x-5 scale-[0.985] pointer-events-none -ms-3.5 overflow-hidden":
+                "flex-none w-0 min-w-0 max-w-0 opacity-0 translate-x-4 pointer-events-none -ms-3.5 overflow-hidden":
                   !rightPanelActive(),
               }}
             >
               <Show when={sidePanelPresent()}>
                 <div
-                  class="min-h-0 flex-1 will-change-[transform,opacity]"
+                  class="min-h-0 flex-1"
                   classList={{
-                    "transition-all duration-[300ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none":
+                    "transition-[opacity,transform] duration-[280ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none":
                       !size.active() && !ui.reviewSnap,
-                    "opacity-100 translate-x-0": sidePanelActive(),
+                    "opacity-100 transform-none": sidePanelActive(),
                     "opacity-0 translate-x-4 pointer-events-none": !sidePanelActive(),
                   }}
                 >

@@ -66,6 +66,7 @@ export function createPromptInputV2Controller(input: {
   onContextRemove?: (item: PromptInputV2Comment) => void
   onEditor?: (element: HTMLElement) => void
   onSuggestionSelect?: (item: PromptInputV2Suggestion) => (() => void) | void
+  hasExtraContent?: Accessor<boolean>
   view: PromptInputV2ViewConfig
   attachments?: PromptInputV2AttachmentConfig
 }) {
@@ -329,6 +330,7 @@ export function createPromptInputV2Controller(input: {
     },
     canSubmit() {
       const persisted = draft.state
+      if (input.hasExtraContent?.()) return true
       if (persisted.prompt.some((part) => part.type === "image")) return true
       if (persisted.context.items.some((item) => !!item.comment?.trim())) return true
       return persisted.prompt.some((part) => "content" in part && !!part.content.trim())

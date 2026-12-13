@@ -19,10 +19,18 @@ type ContextFile = {
   preview?: string
 }
 
+type AttachedSkillPayload = {
+  id: string
+  name: string
+  kind: "skill" | "plugin"
+  prompt: string
+}
+
 type BuildRequestPartsInput = {
   prompt: Prompt
   context: ContextFile[]
   images: (Omit<ImageAttachmentPart, "blob"> & { dataUrl: string })[]
+  skills?: AttachedSkillPayload[]
   text: string
   messageID: string
   sessionID: string
@@ -89,15 +97,29 @@ const toOptimisticPart = (part: PromptRequestPart, sessionID: string, messageID:
 }
 
 export function buildRequestParts(input: BuildRequestPartsInput) {
-  const requestParts: PromptRequestPart[] = input.text.trim()
+  const attachedSkills = input.skills ?? []
+  const skillTagPrefix =
+    attachedSkills.length > 0 ? attachedSkills.map((s) => `/${s.name}`).join(" ") : ""
+  const visibleText = input.text.trim()
+    ? skillTagPrefix
+      ? `${skillTagPrefix}\n${input.text}`
+      : input.text
+    : skillTagPrefix
+  const requestParts: PromptRequestPart[] = visibleText
     ? [
         {
           id: Identifier.ascending("part"),
           type: "text",
-          text: input.text,
+          text: visibleText,
         },
       ]
     : []
+  const skillParts: PromptRequestPart[] = attachedSkills.map((item) => ({
+    id: Identifier.ascending("part"),
+    type: "text",
+    text: item.prompt,
+    synthetic: true,
+  }))
 
   const files = input.prompt.filter(isFileAttachment).map((attachment) => {
     const path = absolute(input.sessionDirectory, attachment.path)
@@ -204,10 +226,12 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
     } satisfies PromptRequestPart
   })
 
-  requestParts.push(...files, ...context, ...agents, ...images)
+  requestParts.push(...skillParts, ...files, ...context, ...agents, ...images)
 
   return {
     requestParts,
-    optimisticParts: requestParts.map((part) => toOptimisticPart(part, input.sessionID, input.messageID)),
+    optimisticParts: requestParts
+      .filter((part) => !(part.type === "text" && part.synthetic && skillParts.includes(part)))
+      .map((part) => toOptimisticPart(part, input.sessionID, input.messageID)),
   }
 }

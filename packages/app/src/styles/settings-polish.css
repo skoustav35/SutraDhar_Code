@@ -844,6 +844,7 @@
 .sutradhar-settings-dialog .settings-agents-primary-button {
   border: 1px solid rgba(145, 232, 246, 0.36) !important;
   background: linear-gradient(135deg, #0b9fce, #2d59bd 72%, #3e4dc3) !important;
+  color: #ffffff !important;
   box-shadow:
     0 6px 16px -7px rgba(30, 111, 192, 0.72),
     inset 0 1px rgba(255, 255, 255, 0.28) !important;
@@ -1250,4 +1251,406 @@
   .sutradhar-settings-dialog .settings-skills-button-ghost:hover {
     transform: none;
   }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Computer Use & Agent Studio (theme-variable safe, immune to OS dark)      */
+/* ------------------------------------------------------------------------- */
+
+.sutradhar-settings-dialog .settings-cu-page {
+  color: var(--settings-ink);
+}
+
+.sutradhar-settings-dialog .settings-cu-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(43, 139, 186, 0.28);
+  background: linear-gradient(135deg, rgba(226, 247, 255, 0.96), rgba(232, 237, 255, 0.88));
+  color: #0369a1;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.sutradhar-settings-dialog .settings-cu-hero-card,
+.sutradhar-settings-dialog .settings-cu-protocol-card {
+  border-radius: 22px;
+  border: 1px solid var(--settings-border);
+  background:
+    radial-gradient(circle at 96% 0%, rgba(105, 196, 231, 0.14), transparent 16rem),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.96), rgba(240, 248, 254, 0.9));
+  box-shadow: var(--settings-shadow-card);
+  overflow: hidden;
+}
+
+.sutradhar-settings-dialog .settings-cu-hero-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--settings-border);
+}
+
+.sutradhar-settings-dialog .settings-cu-icon-badge {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
+  color: #ffffff;
+  box-shadow: 0 10px 22px -10px rgba(37, 99, 235, 0.72), inset 0 1px rgba(255, 255, 255, 0.32);
+}
+
+.sutradhar-settings-dialog .settings-cu-icon-badge[data-ready="false"] {
+  background: linear-gradient(135deg, #64748b 0%, #475569 100%);
+  box-shadow: 0 8px 18px -10px rgba(15, 23, 42, 0.38);
+}
+
+.sutradhar-settings-dialog .settings-cu-subcard {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--settings-border);
+  background: var(--settings-canvas-solid);
+  box-shadow: 0 2px 10px -6px rgba(15, 42, 74, 0.14);
+  transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.sutradhar-settings-dialog .settings-cu-subcard:hover {
+  border-color: var(--settings-border-strong);
+  box-shadow: var(--settings-shadow-card);
+  transform: translateY(-1px);
+}
+
+.sutradhar-settings-dialog .settings-cu-endpoint-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--settings-border);
+  background: rgba(235, 245, 253, 0.65);
+}
+
+.sutradhar-settings-dialog .settings-cu-endpoint-code {
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--settings-border);
+  background: var(--settings-canvas-solid);
+  color: var(--settings-ink);
+  font-size: 11.5px;
+}
+
+.sutradhar-settings-dialog .settings-cu-step-tile {
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--settings-border);
+  background: var(--settings-canvas-solid);
+}
+
+.sutradhar-settings-dialog .settings-cu-btn-neutral {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 11px;
+  border: 1px solid var(--settings-border-strong);
+  background: var(--settings-canvas-solid);
+  color: var(--settings-ink);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 42, 74, 0.05);
+  transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease;
+}
+
+.sutradhar-settings-dialog .settings-cu-btn-neutral:hover:not(:disabled) {
+  border-color: var(--settings-accent);
+  color: var(--settings-accent);
+  background: #f0f9ff;
+}
+
+.sutradhar-settings-dialog .settings-cu-btn-neutral:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.sutradhar-settings-dialog .settings-cu-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 11px;
+  border: 1px solid rgba(193, 63, 80, 0.3);
+  background: #fff5f6;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.sutradhar-settings-dialog .settings-cu-btn-danger:hover:not(:disabled) {
+  background: #ffe4e8;
+  border-color: rgba(193, 63, 80, 0.55);
+}
+
+.sutradhar-settings-dialog .settings-cu-btn-danger:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* Status pills (explicit contrast in light + dark) */
+.sutradhar-settings-dialog .settings-pill-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(22, 163, 74, 0.28);
+  background: #dcfce7;
+  color: #15803d;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.sutradhar-settings-dialog .settings-pill-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  background: #fef3c7;
+  color: #a16207;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.sutradhar-settings-dialog .settings-pill-idle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--settings-border);
+  background: #eef4fa;
+  color: var(--settings-ink-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* Agent Studio Toolbar, Filter Segmented Tabs & Premade Grid */
+.sutradhar-settings-dialog .settings-agents-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 16px;
+  border: 1px solid var(--settings-border);
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 4px 16px -10px rgba(15, 42, 74, 0.16);
+}
+
+.sutradhar-settings-dialog .settings-agents-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #eaf2fa;
+}
+
+.sutradhar-settings-dialog .settings-agents-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--settings-ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.sutradhar-settings-dialog .settings-agents-tab:hover {
+  color: var(--settings-ink);
+}
+
+.sutradhar-settings-dialog .settings-agents-tab[data-selected="true"] {
+  background: #ffffff;
+  color: #0369a1;
+  box-shadow: 0 2px 6px -2px rgba(15, 42, 74, 0.14);
+}
+
+.sutradhar-settings-dialog .settings-agents-tab-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(41, 101, 157, 0.1);
+  color: inherit;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.sutradhar-settings-dialog .settings-premade-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (min-width: 680px) {
+  .sutradhar-settings-dialog .settings-premade-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sutradhar-settings-dialog .settings-premade-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px 18px;
+  border-radius: 20px;
+  border: 1px solid var(--settings-border);
+  background:
+    radial-gradient(circle at 100% 0%, rgba(105, 196, 231, 0.09), transparent 10rem),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(243, 249, 254, 0.85));
+  box-shadow: var(--settings-shadow-card);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.sutradhar-settings-dialog .settings-premade-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--settings-border-strong);
+  box-shadow: var(--settings-shadow-card-hover);
+}
+
+.sutradhar-settings-dialog .settings-premade-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--settings-border);
+}
+
+.sutradhar-settings-dialog .settings-premade-category {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eaf3fb;
+  color: #1f5c87;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Explicit dark-theme overrides inside .sutradhar-settings-dialog */
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-cu-eyebrow {
+  border-color: rgba(96, 209, 226, 0.3);
+  background: rgba(21, 76, 103, 0.64);
+  color: #a4eff5;
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-cu-hero-card,
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-cu-protocol-card,
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-premade-card {
+  background:
+    radial-gradient(circle at 100% 0%, rgba(57, 149, 185, 0.14), transparent 12rem),
+    linear-gradient(145deg, rgba(23, 45, 66, 0.94), rgba(15, 32, 49, 0.88));
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-cu-subcard,
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-cu-step-tile {
+  background: rgba(15, 31, 48, 0.9);
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-cu-endpoint-bar {
+  background: rgba(12, 26, 41, 0.85);
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-cu-btn-neutral {
+  background: rgba(22, 43, 63, 0.85);
+  color: var(--settings-ink);
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-cu-btn-danger {
+  background: rgba(105, 26, 44, 0.42);
+  color: #fda4af;
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-agents-bar {
+  background: rgba(18, 34, 51, 0.9);
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-agents-tabs {
+  background: rgba(11, 23, 38, 0.9);
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-agents-tab[data-selected="true"] {
+  background: rgba(30, 58, 86, 0.95);
+  color: #7dd3fc;
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-premade-category {
+  background: rgba(20, 78, 105, 0.55);
+  color: #9be9f0;
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-pill-ok {
+  border-color: rgba(93, 219, 154, 0.28);
+  background: rgba(12, 74, 49, 0.55);
+  color: #8ff0bc;
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-pill-warn {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(92, 52, 10, 0.55);
+  color: #fde68a;
+}
+
+:is([data-theme="dark"], .dark) .sutradhar-settings-dialog .settings-pill-idle {
+  background: rgba(24, 44, 66, 0.85);
+  color: var(--settings-ink-soft);
+}
+
+/* Ensure [data-component="icon"] inherits crisp contrast from buttons, badges & cards */
+.sutradhar-settings-dialog :is(
+  .settings-cu-page,
+  .settings-agents-page,
+  .settings-agents-primary-button,
+  .settings-agents-ghost-button,
+  .settings-cu-btn-neutral,
+  .settings-cu-btn-danger,
+  .settings-cu-icon-badge,
+  .settings-cu-eyebrow,
+  .settings-premade-card
+) [data-component="icon"] {
+  color: currentColor !important;
+}
+
+.sutradhar-settings-dialog .settings-agents-primary-button [data-component="icon"] {
+  color: #ffffff !important;
 }

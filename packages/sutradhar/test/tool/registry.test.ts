@@ -569,4 +569,44 @@ describe("tool.registry", () => {
       expect(ids).toContain("cowsay")
     }),
   )
+
+  it.instance("registers integrated browser_open and full sutradhar-browser suite in builtin tools", () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const agents = yield* Agent.Service
+      const build = yield* agents.get("build")
+      expect(build).toBeDefined()
+
+      const ids = yield* registry.ids()
+      for (const expected of [
+        "browser_open",
+        "browser_snapshot",
+        "browser_screenshot",
+        "browser_som_screenshot",
+        "browser_drag",
+        "browser_click",
+        "browser_type",
+        "browser_press_key",
+        "browser_select",
+        "browser_hover",
+        "browser_scroll",
+        "browser_batch",
+        "browser_wait",
+        "browser_tabs",
+        "browser_inspect",
+      ]) {
+        expect(ids).toContain(expected)
+      }
+
+      const tools = yield* registry.tools({
+        providerID: ProviderV2.ID.sutradhar,
+        modelID: ModelV2.ID.make("gpt-free"),
+        agent: build!,
+      })
+      const toolIDs = tools.map((t) => t.id)
+      expect(toolIDs).toContain("browser_open")
+      expect(toolIDs).toContain("browser_snapshot")
+      expect(toolIDs).toContain("browser_click")
+    }),
+  )
 })

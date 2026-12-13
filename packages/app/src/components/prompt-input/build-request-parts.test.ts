@@ -393,4 +393,37 @@ describe("buildRequestParts", () => {
       expect(filePart.url).toContain("/..")
     }
   })
+
+  test("attaches selected skills and plugins as synthetic request parts without leaking raw XML into optimistic UI", () => {
+    const result = buildRequestParts({
+      prompt: [],
+      context: [],
+      images: [],
+      skills: [
+        {
+          id: "superpowers-writing-plans",
+          name: "writing-plans",
+          kind: "skill",
+          prompt: "<skill name=\"writing-plans\">Write implementation plans</skill>",
+        },
+        {
+          id: "plugin-graphify",
+          name: "graphify",
+          kind: "plugin",
+          prompt: "<skill name=\"graphify\">Graphify workflow</skill>",
+        },
+      ],
+      text: "",
+      messageID: "msg_skill",
+      sessionID: "ses_skill",
+      sessionDirectory: "/repo",
+    })
+
+    expect(result.requestParts).toHaveLength(3)
+    expect(result.requestParts[0]).toMatchObject({ type: "text", text: "/writing-plans /graphify" })
+    expect(result.requestParts[1]).toMatchObject({ type: "text", synthetic: true })
+    expect(result.requestParts[2]).toMatchObject({ type: "text", synthetic: true })
+    expect(result.optimisticParts).toHaveLength(1)
+    expect(result.optimisticParts[0]).toMatchObject({ type: "text", text: "/writing-plans /graphify" })
+  })
 })

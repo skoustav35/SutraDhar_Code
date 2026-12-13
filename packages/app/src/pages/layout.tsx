@@ -54,8 +54,10 @@ import { useTheme, type ColorScheme } from "@sutradhar/ui/theme/context"
 import { useCommand, type CommandOption } from "@/context/command"
 import { ConstrainDragXAxis, getDraggableId } from "@/utils/solid-dnd"
 import { DebugBar } from "@/components/debug-bar"
-import { TabsInfoPopup } from "@/components/help-button"
-import { Titlebar, type TitlebarUpdate } from "@/components/titlebar"
+import { ClosedSidebarAdDock, SidebarAdCompartment } from "@/components/ads/ad-slots"
+import { InbuiltBrowserPanel } from "@/components/inbuilt-browser"
+import { Titlebar } from "@/components/titlebar"
+import { useTitlebarUpdate } from "@/components/updater-action"
 import { useDirectoryPicker } from "@/components/directory-picker"
 import { ServerConnection, useServer } from "@/context/server"
 import { useLanguage, type Locale } from "@/context/language"
@@ -163,12 +165,8 @@ export default function LegacyLayout(props: ParentProps) {
     if (state?.status !== "ready") return
     return state.version
   }
-  const installUpdate = () => void platform.updater?.install()
-  const titlebarUpdate: TitlebarUpdate = {
-    version: updateVersion,
-    installing: () => platform.updater?.state().status === "installing",
-    install: installUpdate,
-  }
+  const titlebarUpdate = useTitlebarUpdate()
+  const installUpdate = titlebarUpdate.install
 
   const editor = createInlineEditorController()
   const setBusy = (directory: string, value: boolean) => {
@@ -527,13 +525,13 @@ export default function LegacyLayout(props: ParentProps) {
 
     const [child] = serverSync().child(directory, { bootstrap: false })
     const id = child.project
-    if (!id) return
+    if (!id || id === "global") return
 
     const meta = serverSync().data.project.find((p) => p.id === id)
     const root = meta?.worktree
     if (!root) return
 
-    return projects.find((p) => p.worktree === root)
+    return projects.find((p) => pathKey(p.worktree) === pathKey(root))
   })
 
   const [autoselecting] = createResource(async () => {
@@ -1121,10 +1119,17 @@ export default function LegacyLayout(props: ParentProps) {
 
     const [child] = serverSync().child(directory, { bootstrap: false })
     const id = child.project
-    if (!id) return directory
+    if (!id || id === "global") return directory
 
     const meta = serverSync().data.project.find((item) => item.id === id)
-    return meta?.worktree ?? directory
+    if (!meta?.worktree) return directory
+    if (
+      pathKey(meta.worktree) === key ||
+      meta.sandboxes?.some((sandbox) => pathKey(sandbox) === key)
+    ) {
+      return meta.worktree
+    }
+    return directory
   }
 
   function activeProjectRoot(directory: string) {
@@ -1408,9 +1413,9 @@ export default function LegacyLayout(props: ParentProps) {
     serverSync().set(
       "project",
       produce((draft) => {
-        const project = draft.find((item) => item.worktree === root)
+        const project = draft.find((item) => pathKey(item.worktree) === pathKey(root))
         if (!project) return
-        project.sandboxes = (project.sandboxes ?? []).filter((sandbox) => sandbox !== directory)
+        project.sandboxes = (project.sandboxes ?? []).filter((sandbox) => pathKey(sandbox) !== pathKey(directory))
       }),
     )
     setStore("workspaceOrder", root, (order) => (order ?? []).filter((workspace) => workspace !== directory))
@@ -2209,6 +2214,8 @@ export default function LegacyLayout(props: ParentProps) {
             </div>
           </div>
         </div>
+
+        <SidebarAdCompartment opened={() => layout.sidebar.opened() || Boolean(panelProps.mobile)} />
       </div>
     )
   }
@@ -2349,12 +2356,15 @@ export default function LegacyLayout(props: ParentProps) {
             >
               <main
                 classList={{
-                  "size-full overflow-x-hidden flex flex-col items-start contain-strict border-t border-border-weak-base bg-background-base xl:border-s xl:rounded-ss-[12px]": true,
+                  "size-full overflow-x-hidden flex flex-row items-stretch contain-strict border-t border-border-weak-base bg-background-base xl:border-s xl:rounded-ss-[12px]": true,
                 }}
               >
-                <Show when={!autoselecting.loading} fallback={<div class="size-full" />}>
-                  {props.children}
-                </Show>
+                <div class="relative flex-1 min-w-0 min-h-0 flex flex-col items-start overflow-hidden">
+                  <Show when={!autoselecting.loading} fallback={<div class="size-full" />}>
+                    {props.children}
+                  </Show>
+                </div>
+                <InbuiltBrowserPanel />
               </main>
             </div>
 
@@ -2400,7 +2410,7 @@ export default function LegacyLayout(props: ParentProps) {
         </div>
         {import.meta.env.DEV && import.meta.env.VITE_DISABLE_DEBUG_BAR !== "1" && state.debugTools && <DebugBar />}
       </div>
-      <TabsInfoPopup />
+      <ClosedSidebarAdDock visible={() => !layout.sidebar.opened() && !layout.mobileSidebar.opened()} />
       <ToastRegion v2={false} />
     </div>
   )

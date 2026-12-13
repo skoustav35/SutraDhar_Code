@@ -1,3 +1,4 @@
+import path from "path"
 import { LayerNode } from "@sutradhar/core/effect/layer-node"
 import { and, eq, sql } from "drizzle-orm"
 import { Database } from "@sutradhar/core/database/database"
@@ -31,6 +32,13 @@ export const Event = {
 }
 
 type Row = typeof ProjectTable.$inferSelect
+
+const normalizeDirKey = (directory: string) => {
+  const normalized = directory.replaceAll("\\", "/").replace(/\/+$/, "") || "/"
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized
+}
+
+const samePath = (a: string, b: string) => normalizeDirKey(a) === normalizeDirKey(b)
 
 export function fromRow(row: Row): Info {
   const icon =
@@ -210,6 +218,27 @@ const layer = Layer.effect(
         )
     })
 
+    const resolveGitCommonDir = Effect.fnUntraced(function* (directory: string) {
+      const result = yield* git(["rev-parse", "--git-common-dir"], { cwd: directory })
+      if (result.code !== 0) return undefined
+      const text = result.text.trim()
+      if (!text) return undefined
+      return AbsolutePath.make(path.resolve(directory, text))
+    })
+
+    const dedupeSandboxes = (worktree: string, entries: readonly string[]) => {
+      const rootKey = normalizeDirKey(worktree)
+      const seen = new Set<string>()
+      const out: string[] = []
+      for (const entry of entries) {
+        const key = normalizeDirKey(entry)
+        if (!key || key === rootKey || seen.has(key)) continue
+        seen.add(key)
+        out.push(entry)
+      }
+      return out
+    }
+
     const fromDirectory = Effect.fn("Project.fromDirectory")(function* (directory: string) {
       yield* Effect.logInfo("fromDirectory", { directory })
 
@@ -238,19 +267,38 @@ const layer = Layer.effect(
         vcs: data.vcs?.type ?? fakeVcs,
         time: { ...existing.time, updated: Date.now() },
       }
+
+      // Only track linked git worktrees sharing the same git common dir; never absorb separate clones or global dirs.
+      const worktreeCommonDir =
+        projectID !== ProjectV2.ID.global && data.vcs?.type === "git"
+          ? samePath(data.directory, result.worktree)
+            ? data.vcs.store
+            : yield* resolveGitCommonDir(result.worktree)
+          : undefined
+
       if (
         projectID !== ProjectV2.ID.global &&
-        data.directory !== result.worktree &&
-        !result.sandboxes.includes(data.directory)
-      )
-        result.sandboxes.push(data.directory)
+        data.vcs?.type === "git" &&
+        !samePath(data.directory, result.worktree) &&
+        worktreeCommonDir &&
+        samePath(data.vcs.store, worktreeCommonDir)
+      ) {
+        result.sandboxes = dedupeSandboxes(result.worktree, [...result.sandboxes, data.directory])
+      } else {
+        result.sandboxes =
+          projectID === ProjectV2.ID.global ? [] : dedupeSandboxes(result.worktree, result.sandboxes)
+      }
+
       result.sandboxes = yield* Effect.forEach(
         result.sandboxes,
         (s) =>
-          fs.exists(s).pipe(
-            Effect.orDie,
-            Effect.map((exists) => (exists ? s : undefined)),
-          ),
+          Effect.gen(function* () {
+            if (!(yield* fs.exists(s).pipe(Effect.orDie))) return undefined
+            if (!worktreeCommonDir) return s
+            const sandboxCommonDir = yield* resolveGitCommonDir(s)
+            if (sandboxCommonDir && !samePath(sandboxCommonDir, worktreeCommonDir)) return undefined
+            return s
+          }),
         { concurrency: "unbounded" },
       ).pipe(Effect.map((arr) => arr.filter((x): x is string => x !== undefined)))
 
@@ -418,8 +466,9 @@ const layer = Layer.effect(
       const row = yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get().pipe(Effect.orDie)
       if (!row) throw new Error(`Project not found: ${id}`)
       const sandbox = AbsolutePath.make(directory)
-      const sboxes = [...row.sandboxes]
-      if (!sboxes.includes(sandbox)) sboxes.push(sandbox)
+      const sboxes = dedupeSandboxes(row.worktree, [...row.sandboxes, sandbox]).map((item) =>
+        AbsolutePath.make(item),
+      )
       const result = yield* db
         .update(ProjectTable)
         .set({ sandboxes: sboxes, time_updated: Date.now() })
@@ -435,7 +484,7 @@ const layer = Layer.effect(
       const row = yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get().pipe(Effect.orDie)
       if (!row) throw new Error(`Project not found: ${id}`)
       const sandbox = AbsolutePath.make(directory)
-      const sboxes = row.sandboxes.filter((s) => s !== sandbox)
+      const sboxes = row.sandboxes.filter((s) => !samePath(s, sandbox))
       const result = yield* db
         .update(ProjectTable)
         .set({ sandboxes: sboxes, time_updated: Date.now() })

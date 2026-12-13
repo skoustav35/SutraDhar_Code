@@ -24,6 +24,7 @@ import type {
   SessionApi,
 } from "@sutradhar/app-client/promise"
 import { showToast } from "@/utils/toast"
+import { pathKey } from "@/utils/path-key"
 import { getFilename } from "@sutradhar/core/util/path"
 import { retry } from "@sutradhar/core/util/retry"
 import { batch } from "solid-js"
@@ -183,7 +184,11 @@ function groupBySession<T extends { id: string; sessionID: string }>(input: T[])
 }
 
 function projectID(directory: string, projects: Project[]) {
-  return projects.find((project) => project.worktree === directory || project.sandboxes?.includes(directory))?.id
+  const key = pathKey(directory)
+  return projects.find(
+    (project) =>
+      pathKey(project.worktree) === key || project.sandboxes?.some((sandbox) => pathKey(sandbox) === key),
+  )?.id
 }
 
 function mergeSession(setStore: SetStoreFunction<State>, session: Session) {

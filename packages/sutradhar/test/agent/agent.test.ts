@@ -782,3 +782,19 @@ it.instance("chat agent denies all local computer, file, and shell tools", () =>
     expect(evalPerm(chat, "write")).toBe("deny")
   }),
 )
+
+it.instance("all working and professional agents allow read, write, and edit tools", () =>
+  Effect.gen(function* () {
+    for (const name of ["build", "general", ...PROFESSIONAL_AGENT_NAMES]) {
+      const agent = yield* load((svc) => svc.get(name))
+      expect(agent).toBeDefined()
+      expect(Permission.disabled(["read", "write", "edit", "glob", "grep"], agent!.permission).size).toBe(0)
+      expect(Permission.evaluate("read", "src/index.ts", agent!.permission).action).toBe("allow")
+      expect(Permission.evaluate("read", ".env", agent!.permission).action).toBe("ask")
+      expect(Permission.evaluate("read", ".env.example", agent!.permission).action).toBe("allow")
+      expect(Permission.evaluate("edit", "src/index.ts", agent!.permission).action).toBe("allow")
+      expect(Permission.evaluate("external_directory", Truncate.GLOB, agent!.permission).action).toBe("allow")
+      expect(Permission.evaluate("external_directory", "/some/other/path", agent!.permission).action).toBe("ask")
+    }
+  }),
+)

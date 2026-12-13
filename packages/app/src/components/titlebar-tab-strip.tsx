@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createRoot, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createResource, createRoot, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { DragDropProvider, PointerSensor } from "@dnd-kit/solid"
@@ -224,10 +224,57 @@ export function TitlebarTabStrip(props: {
   let scrollRef!: HTMLDivElement
   let listRef!: HTMLDivElement
   let resizeFrame: number | undefined
+  let pillFrame: number | undefined
   const [visibility, setVisibility] = createStore<Record<string, boolean>>({})
+  const [dragging, setDragging] = createSignal(false)
+  const [activePill, setActivePill] = createStore({
+    left: 0,
+    width: 0,
+    visible: false,
+    animated: false,
+  })
   const tabRefs = new Map<string, HTMLDivElement>()
   const visibleTabs = createMemo(() => props.tabs.filter((tab) => tab.type === "draft" || visibility[tabKey(tab)]))
   const visibleTabIds = () => visibleTabs().map(tabKey)
+
+  function syncActivePill(allowAnimation = true) {
+    if (!listRef) return
+    const active = props.currentTab()
+    if (!active) {
+      setActivePill("visible", false)
+      return
+    }
+    const key = tabKey(active)
+    const slots = listRef.querySelectorAll<HTMLElement>("[data-titlebar-tab-slot]")
+    let target: HTMLElement | undefined
+    for (const slot of slots) {
+      if (slot.dataset.tabKey === key) {
+        target = slot
+        break
+      }
+    }
+    if (!target || target.offsetWidth <= 0) {
+      setActivePill("visible", false)
+      return
+    }
+    const left = target.offsetLeft
+    const width = target.offsetWidth
+    const shouldAnimate = allowAnimation && activePill.visible && !dragging()
+    setActivePill({
+      left,
+      width,
+      visible: true,
+      animated: shouldAnimate,
+    })
+  }
+
+  function scheduleActivePill(allowAnimation = true) {
+    if (pillFrame !== undefined) cancelAnimationFrame(pillFrame)
+    pillFrame = requestAnimationFrame(() => {
+      pillFrame = undefined
+      syncActivePill(allowAnimation)
+    })
+  }
 
   command.register("titlebar-tab-cycle", () => [
     {
@@ -281,22 +328,28 @@ export function TitlebarTabStrip(props: {
       resizeFrame = requestAnimationFrame(() => {
         resizeFrame = undefined
         refreshOverflow()
+        syncActivePill(false)
       })
     },
   )
 
   onMount(() => {
     refreshOverflow()
+    scheduleActivePill(false)
   })
 
   onCleanup(() => {
     if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
+    if (pillFrame !== undefined) cancelAnimationFrame(pillFrame)
   })
 
   createEffect(() => {
     props.tabs.length
     visibleTabIds()
+    props.currentTab()
+    dragging()
     refreshOverflow()
+    scheduleActivePill(!dragging())
   })
 
   return (
@@ -323,6 +376,7 @@ export function TitlebarTabStrip(props: {
             Feedback.configure({ dropAnimation: null }),
           ]}
           onDragStart={(event) => {
+            setDragging(true)
             const source = event.operation.source
             if (!source) return
             const tab = props.tabs.find((item) => tabKey(item) === source.id.toString())
@@ -331,9 +385,13 @@ export function TitlebarTabStrip(props: {
             props.onNavigate(tab, tabEl ?? undefined)
           }}
           onDragEnd={(event) => {
+            setDragging(false)
             const current = visibleTabIds()
             const source = event.operation.source
-            if (event.canceled || !isSortable(source)) return
+            if (event.canceled || !isSortable(source)) {
+              scheduleActivePill(false)
+              return
+            }
 
             const { initialIndex, index } = source
             if (initialIndex !== index) {
@@ -345,9 +403,25 @@ export function TitlebarTabStrip(props: {
                 ),
               )
             }
+            scheduleActivePill(false)
           }}
         >
-          <div data-titlebar-tab-list class="flex w-full min-w-0 flex-row items-center" ref={listRef}>
+          <div
+            data-titlebar-tab-list
+            data-pill-ready={activePill.visible && !dragging() ? "true" : undefined}
+            class="relative flex w-full min-w-0 flex-row items-center"
+            ref={listRef}
+          >
+            <div
+              data-slot="titlebar-active-pill"
+              data-visible={activePill.visible && !dragging() ? "true" : "false"}
+              data-animated={activePill.animated ? "true" : "false"}
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${activePill.left}px, 0, 0)`,
+                width: `${activePill.width}px`,
+              }}
+            />
             <For each={props.tabs}>
               {(tab) => {
                 const id = tabKey(tab)

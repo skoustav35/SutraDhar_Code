@@ -23,6 +23,7 @@ import { ProviderV2 } from "@sutradhar/core/provider"
 import { ModelV2 } from "@sutradhar/core/model"
 import { isRecord } from "@/util/record"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { sortToolMapForCache } from "@sutradhar/core/harness"
 
 const MCP_RESOURCE_TOOLS = {
   list: "list_mcp_resources",
@@ -489,7 +490,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     tools[key] = item
   }
 
-  return tools
+  return sortToolMapForCache(tools)
 })
 
 function toRecord(value: unknown) {

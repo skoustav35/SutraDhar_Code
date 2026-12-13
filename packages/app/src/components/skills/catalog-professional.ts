@@ -5,47 +5,6 @@ const sourceUrl = "https://github.com/sst/sutradhar"
 
 export const SKILLS_PROFESSIONAL: SkillCatalogItem[] = [
   {
-    id: "sutradhar-computer-use",
-    name: "computer-use-operator",
-    slash: "computer-use",
-    tagline: "Observe, act once, observe again",
-    description:
-      "Operate an approved browser or desktop extension with explicit checkpoints, stable selectors, and safe handoff boundaries.",
-    category: "platform",
-    source,
-    sourceUrl,
-    license: "MIT",
-    triggers: ["using a browser or desktop extension", "automating a UI workflow", "verifying a visual state"],
-    boosts: ["State-aware interaction", "Approval boundaries", "Recovery after UI changes"],
-    preinstalled: true,
-    instructions: skillInstructions(
-      "computer-use-operator",
-      "Use computer control safely and repeatably",
-      `
-## Operating loop
-
-1. Confirm the target application, the user-visible goal, and the allowed scope.
-2. Observe the current screen or semantic page state before every action.
-3. Prefer accessible names, roles, labels, and stable selectors over coordinates.
-4. Perform one reversible action, then observe again and compare the result with the goal.
-5. Stop for sign-in, CAPTCHA, payment, destructive confirmation, secrets, or ambiguity; ask the user to take over.
-6. If a tool is unavailable or the UI changes unexpectedly, recover by observing again rather than replaying stale clicks.
-
-## Tool families
-
-- Browser: computer_capabilities, browser_observe, browser_tabs, browser_navigate, browser_click, browser_fill, browser_select, browser_key, browser_scroll, browser_wait, browser_close, browser_handoff.
-- Desktop: desktop_observe, desktop_windows, desktop_focus_window, desktop_click, desktop_type, desktop_key, desktop_scroll, desktop_drag, desktop_wait, desktop_handoff.
-- Verification: computer_verify.
-
-## Rules
-
-- Never guess a coordinate or claim a click succeeded without a changed state.
-- Never enter passwords, tokens, or one-time codes.
-- Keep a short action log with the observed state, action, and verification result.
-`,
-    ),
-  },
-  {
     id: "sutradhar-agent-orchestration",
     name: "agent-orchestration",
     slash: "orchestrate",

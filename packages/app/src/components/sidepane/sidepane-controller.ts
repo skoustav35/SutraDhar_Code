@@ -19,6 +19,14 @@ import { ServerConnection, serverName, useServer } from "@/context/server"
 import { useTabs } from "@/context/tabs"
 import { errorMessage, homeProjectDirectories } from "@/pages/layout/helpers"
 import { pathKey } from "@/utils/path-key"
+import {
+  getChatStorageDirectory,
+  getTrackedChatSessions,
+  isChatModeSession,
+  isChatStorageDirectory,
+  trackChatSession,
+  untrackChatSession,
+} from "@/utils/chat-storage"
 import { Persist, persisted } from "@/utils/persist"
 import { listAllSessions, normalizeSessionInfo } from "@/utils/session"
 import { loadUnifiedHomeSessionIndex } from "@/utils/session-index-fallback"
@@ -83,6 +91,7 @@ export function createSidepaneController(): SidepaneController {
     localTitles: {} as Record<string, string>,
     localDeleted: {} as Record<string, boolean>,
     localArchived: {} as Record<string, boolean>,
+    chatSessionIds: getTrackedChatSessions() as Record<string, boolean>,
   })
 
   const route = createMemo(() =>
@@ -178,8 +187,13 @@ export function createSidepaneController(): SidepaneController {
     }
   })
 
+  const chatDirectory = createMemo(() => getChatStorageDirectory(context()?.sync.data.path))
+
   // Collect per-directory hydrated child stores plus global home index so V1/V2 split never drops sessions.
-  const openProjectsList = createMemo(() => context()?.projects.list() ?? [])
+  // Exclude the dedicated Chat-mode storage folder from Agent/IDE workspace projects.
+  const openProjectsList = createMemo(() =>
+    (context()?.projects.list() ?? []).filter((proj) => !isChatStorageDirectory(proj.worktree, chatDirectory())),
+  )
 
   createEffect(() => {
     const ctx = context()
@@ -187,22 +201,29 @@ export function createSidepaneController(): SidepaneController {
     if (!ctx || !serverKey || index.isLoading) return
 
     const homeList = ctx.sync.homeSessions.sessions(index.data, events.data)
+    const dirsToHydrate: string[] = []
     for (const proj of openProjectsList()) {
       for (const dir of [proj.worktree, ...(proj.sandboxes ?? [])]) {
-        const key = workspaceSidebarMutationKey(serverKey, pathKey(dir))
-        if (state.hydratedRequested[key]) continue
-        const alreadyInHome = homeList.some((s) => pathKey(s.directory) === pathKey(dir) && !s.parentID)
-        if (alreadyInHome) continue
-
-        setState("hydratedRequested", key, true)
-        void listAllSessions(ctx.sdk.api.session, { directory: dir, parentID: null, limit: 100 })
-          .then((rows) => {
-            setState("hydratedByDir", key, rows)
-          })
-          .catch(() => {
-            // Leave empty cleanly on transient network or missing directory errors.
-          })
+        dirsToHydrate.push(dir)
       }
+    }
+    const chatDir = chatDirectory()
+    if (chatDir) dirsToHydrate.push(chatDir)
+
+    for (const dir of dirsToHydrate) {
+      const key = workspaceSidebarMutationKey(serverKey, pathKey(dir))
+      if (state.hydratedRequested[key]) continue
+      const alreadyInHome = homeList.some((s) => pathKey(s.directory) === pathKey(dir) && !s.parentID)
+      if (alreadyInHome) continue
+
+      setState("hydratedRequested", key, true)
+      void listAllSessions(ctx.sdk.api.session, { directory: dir, parentID: null, limit: 100 })
+        .then((rows) => {
+          setState("hydratedByDir", key, rows)
+        })
+        .catch(() => {
+          // Leave empty cleanly on transient network or missing directory errors.
+        })
     }
   })
 
@@ -211,32 +232,48 @@ export function createSidepaneController(): SidepaneController {
     const serverKey = selectedServer()
     if (!ctx || !serverKey) return [] as Session[]
     const out: Session[] = []
+    const dirs = new Set<string>()
     for (const proj of openProjectsList()) {
-      for (const dir of [proj.worktree, ...(proj.sandboxes ?? [])]) {
-        const [child] = ctx.sync.child(dir, { bootstrap: false })
-        if (child?.session?.length) out.push(...child.session)
-        const hydrated = state.hydratedByDir[workspaceSidebarMutationKey(serverKey, pathKey(dir))]
-        if (hydrated?.length) out.push(...hydrated)
-      }
+      for (const dir of [proj.worktree, ...(proj.sandboxes ?? [])]) dirs.add(dir)
+    }
+    const chatDir = chatDirectory()
+    if (chatDir) dirs.add(chatDir)
+    for (const dir of dirs) {
+      const [child] = ctx.sync.child(dir, { bootstrap: false })
+      if (child?.session?.length) out.push(...child.session)
+      const hydrated = state.hydratedByDir[workspaceSidebarMutationKey(serverKey, pathKey(dir))]
+      if (hydrated?.length) out.push(...hydrated)
     }
     return out
   })
 
-  const sessions = createMemo(() => {
+  const allSessions = createMemo(() => {
     const home = context()?.sync.homeSessions.sessions(index.data, events.data) ?? []
     return mergeSidepaneSessions({
       sources: [childStoreSessions(), home],
       localTitles: state.localTitles,
       localDeleted: state.localDeleted,
       localArchived: state.localArchived,
+      activeSessionID: route().sessionID,
     })
   })
 
-  const rawProjects = createMemo(() => buildWorkspaceSidebarProjects(openProjectsList(), sessions()))
+  // Strict storage separation: Agent & IDE share unified workspace sessions; Chat mode uses its own dedicated storage.
+  const workspaceSessions = createMemo(() => {
+    const chatDir = chatDirectory()
+    return allSessions().filter((session) => !isChatModeSession(session, chatDir, state.chatSessionIds))
+  })
+
+  const chatSessions = createMemo(() => {
+    const chatDir = chatDirectory()
+    return allSessions().filter((session) => isChatModeSession(session, chatDir, state.chatSessionIds))
+  })
+
+  const rawProjects = createMemo(() => buildWorkspaceSidebarProjects(openProjectsList(), workspaceSessions()))
   const projects = createMemo(() => filterSidepaneProjects(rawProjects(), filter()))
   const chats = createMemo(() => {
     const query = filter().trim().toLowerCase()
-    const list = sessions()
+    const list = chatSessions()
     if (!query) return list
     return list.filter((session) => (session.title ?? "").toLowerCase().includes(query))
   })
@@ -250,20 +287,13 @@ export function createSidepaneController(): SidepaneController {
     return (
       ctx?.sync.session.get(current.sessionID)?.directory ??
       (current.server === selectedServer()
-        ? sessions().find((session) => session.id === current.sessionID)?.directory
+        ? allSessions().find((session) => session.id === current.sessionID)?.directory
         : undefined) ??
       tabs.info[`${current.server}\n${location.pathname}`]?.directory
     )
   })
 
-  const defaultChatDirectory = createMemo(
-    () =>
-      currentDirectory() ??
-      rawProjects()[0]?.workspaces[0]?.directory ??
-      openProjectsList()[0]?.worktree ??
-      context()?.sync.data.path.directory ??
-      context()?.sync.data.path.home,
-  )
+  const defaultChatDirectory = createMemo(() => chatDirectory() ?? context()?.sync.data.path.state ?? context()?.sync.data.path.home)
 
   const fail = (cause: unknown) =>
     showToast({
@@ -352,17 +382,28 @@ export function createSidepaneController(): SidepaneController {
   }
 
   function open(ctx: ServerCtx, key: ServerConnection.Key, session: Session) {
-    const project = buildWorkspaceSidebarProjects(ctx.projects.list(), [session]).find((project) =>
-      project.workspaces.some((workspace) => pathKey(workspace.directory) === pathKey(session.directory)),
-    )
-    const directory = project?.root ?? session.directory
-    ctx.projects.open(directory)
-    ctx.projects.touch(directory)
-    write(() => setStored("collapsed", workspaceSidebarMutationKey(key, pathKey(session.directory)), false))
-    ctx.sync.session.remember(session)
-    const tab = tabs.addSessionTab({ server: key, sessionId: session.id })
-    tabs.rememberSessionInfo({ type: "session", server: key, sessionId: session.id }, session)
-    tabs.select(tab)
+    const chatDir = chatDirectory()
+    const isChat = isChatModeSession(session, chatDir, state.chatSessionIds)
+    const dirKey = pathKey(session.directory)
+    const project = isChat
+      ? undefined
+      : ctx.projects.list().find(
+          (item) =>
+            pathKey(item.worktree) === dirKey ||
+            (item.id !== "global" && item.sandboxes?.some((sandbox) => pathKey(sandbox) === dirKey)),
+        )
+    const directory = project?.worktree ?? session.directory
+    batch(() => {
+      if (!isChat && !isChatStorageDirectory(directory, chatDir)) {
+        ctx.projects.open(directory)
+        ctx.projects.touch(directory)
+        write(() => setStored("collapsed", workspaceSidebarMutationKey(key, dirKey), false))
+      }
+      ctx.sync.session.remember(session)
+      const tab = tabs.addSessionTab({ server: key, sessionId: session.id })
+      tabs.rememberSessionInfo({ type: "session", server: key, sessionId: session.id }, session)
+      tabs.select(tab)
+    })
   }
 
   async function remove(ctx: ServerCtx, session: Session) {
@@ -404,6 +445,8 @@ export function createSidepaneController(): SidepaneController {
         }
       }
       for (const session of removed) {
+        untrackChatSession(session.id)
+        setState("chatSessionIds", session.id, false)
         ctx.sync.homeSessions.remove(session.id)
         ctx.sync.homeSessions.apply({
           type: "session.deleted",
@@ -457,10 +500,22 @@ export function createSidepaneController(): SidepaneController {
       server: key,
       run,
       create: async (directory) => {
-        const status = WorktreeState.get(ctx.sdk.scope, directory)
-        const worktree = status?.status === "pending" ? await WorktreeState.wait(ctx.sdk.scope, directory) : status
+        const isChat = layout.appMode.isChat()
+        const targetDir = isChat ? (chatDirectory() ?? directory) : directory
+        const status = WorktreeState.get(ctx.sdk.scope, targetDir)
+        const worktree = status?.status === "pending" ? await WorktreeState.wait(ctx.sdk.scope, targetDir) : status
         if (worktree?.status === "failed") throw new Error(worktree.message)
-        return normalizeSessionInfo(await ctx.sdk.api.session.create({ location: { directory } }))
+        const created = normalizeSessionInfo(
+          await ctx.sdk.api.session.create({
+            ...(isChat ? { agent: "chat" } : {}),
+            location: { directory: targetDir },
+          }),
+        )
+        if (isChat) {
+          trackChatSession(created.id)
+          setState("chatSessionIds", created.id, true)
+        }
+        return created
       },
       rename: (session, title) =>
         ctx.sdk.api.session.rename({ sessionID: session.id, title, directory: session.directory }),
@@ -530,11 +585,11 @@ export function createSidepaneController(): SidepaneController {
     filter,
     setFilter,
     clearFilter: () => setFilter(""),
-    sessionCount: () => sessions().length,
+    sessionCount: () => workspaceSessions().length,
     isChat: () => layout.appMode.isChat(),
     chats,
     defaultChatDirectory,
-    loading: () => !!context() && index.isLoading && sessions().length === 0,
+    loading: () => !!context() && index.isLoading && allSessions().length === 0,
     failed: () => index.isError || !!context()?.sync.error,
     refresh: () => {
       const ctx = context()
@@ -575,29 +630,52 @@ export function createSidepaneController(): SidepaneController {
             ...new Map(homeProjectDirectories(result).map((directory) => [pathKey(directory), directory])).values(),
           ]
           if (!directories[0]) return
+          batch(() => {
+            for (const directory of directories) {
+              if (!ctx.projects.list().some((project) => pathKey(project.worktree) === pathKey(directory))) {
+                ctx.projects.open(directory)
+              }
+              write(() => setStored("collapsed", workspaceSidebarMutationKey(ServerConnection.key(conn), pathKey(directory)), false))
+            }
+            ctx.projects.touch(directories[0])
+            layout.home.setSelection({ server: ServerConnection.key(conn), directory: directories[0] })
+          })
           for (const directory of directories) {
-            if (ctx.projects.list().some((project) => pathKey(project.worktree) === pathKey(directory))) continue
             const location = { directory }
-            void ctx.sdk.api.file
-              .list({ path: ".", location })
-              .then(async (files) => {
-                if (files.data.length > 0) return ctx.sdk.api.project.current({ location })
-                return (
-                  (await ctx.sdk.client.project.initGit({ directory })).data ??
-                  ctx.sdk.api.project.current({ location })
-                )
+            void ctx.sdk.api.project
+              .current({ location })
+              .then(async (project) => {
+                if (project.id && project.id !== "global") return project
+                const files = await ctx.sdk.api.file.list({ path: ".", location }).catch(() => undefined)
+                if (files && files.data.length === 0) {
+                  return (await ctx.sdk.client.project.initGit({ directory })).data ?? project
+                }
+                return project
               })
-              .then((project) => ctx.sync.child(directory, { bootstrap: false })[1]("project", project.id))
+              .then((project) => {
+                if (!project?.id) return
+                ctx.sync.child(directory, { bootstrap: false })[1]("project", project.id)
+              })
               .catch(fail)
-            ctx.projects.open(directory)
           }
-          ctx.projects.touch(directories[0])
-          layout.home.setSelection({ server: ServerConnection.key(conn), directory: directories[0] })
         },
       })
     },
+    closeProject: (root) => {
+      const ctx = context()
+      if (!ctx) return
+      ctx.projects.close(root)
+    },
     createWorkspace: (root, name) => actions()?.createWorkspace(root, name) ?? Promise.resolve(false),
-    newChat: (directory) => actions()?.newChat(directory) ?? Promise.resolve(false),
+    newChat: async (directory) => {
+      const key = selectedServer()
+      if (!key) return false
+      const isChat = layout.appMode.isChat()
+      const targetDir = isChat ? (chatDirectory() ?? directory) : directory
+      if (!targetDir) return false
+      await tabs.newDraft({ server: key, directory: targetDir }, "")
+      return true
+    },
     openChat: (session) => {
       const ctx = context()
       const key = selectedServer()

@@ -16,4 +16,8 @@ if (!process.env.NODE_OPTIONS?.includes("--max-old-space-size")) {
 // a window. Always clear it so `electron` boots the real app runtime.
 delete process.env.ELECTRON_RUN_AS_NODE
 
+// Always rebuild the Node sidecar bundle before starting Electron dev so changes
+// in packages/sutradhar/src (auth attestation, provider, tools) are immediately live.
+await $`cd ../sutradhar && bun script/build-node.ts`
+
 await $`bunx electron-vite dev`

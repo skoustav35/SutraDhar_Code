@@ -55,6 +55,19 @@ import { MCP } from "@/mcp"
 import { PermissionV1 } from "@sutradhar/core/v1/permission"
 import { McpCatalog } from "@/mcp/catalog"
 import { SutradharIdentityTool } from "./identity"
+import { GraphifyMapTool, PonytailAuditTool, RaeInspectTool, VercelDeployCheckTool } from "./plugins"
+import { DeepWikiTool } from "./deep-wiki"
+import { ToolSearchTool } from "./tool-rag"
+import {
+  ChatRagReadTool,
+  ChatRagSearchTool,
+  MemoryObserveUserTool,
+  MemoryRecallTool,
+  MemoryRecordMistakeTool,
+  MemoryRecordUpgradeTool,
+} from "./memory-rag"
+import { COMPUTER_USE_TOOLS } from "./computer-use"
+import { BROWSER_TOOLS } from "./browser"
 
 export function webSearchEnabled(providerID: ProviderV2.ID, flags = { exa: false, parallel: false }) {
   return providerID === ProviderV2.ID.sutradhar || flags.exa || flags.parallel
@@ -111,6 +124,20 @@ const layer = Layer.effect(
     const patchtool = yield* ApplyPatchTool
     const skilltool = yield* SkillTool
     const identity = yield* SutradharIdentityTool
+    const raeInspect = yield* RaeInspectTool
+    const graphifyMap = yield* GraphifyMapTool
+    const ponytailAudit = yield* PonytailAuditTool
+    const vercelDeployCheck = yield* VercelDeployCheckTool
+    const deepWiki = yield* DeepWikiTool
+    const toolSearch = yield* ToolSearchTool
+    const chatRagSearch = yield* ChatRagSearchTool
+    const chatRagRead = yield* ChatRagReadTool
+    const memoryObserveUser = yield* MemoryObserveUserTool
+    const memoryRecordMistake = yield* MemoryRecordMistakeTool
+    const memoryRecordUpgrade = yield* MemoryRecordUpgradeTool
+    const memoryRecall = yield* MemoryRecallTool
+    const computerUseTools = yield* Effect.all(COMPUTER_USE_TOOLS.map((t) => t))
+    const browserTools = yield* Effect.all(BROWSER_TOOLS.map((t) => t))
     const agent = yield* Agent.Service
     const codeMode = flags.experimentalCodeMode ? yield* Effect.promise(() => import("./code-mode")) : undefined
     const codeModeTool = codeMode ? yield* codeMode.CodeModeTool : undefined
@@ -217,6 +244,20 @@ const layer = Layer.effect(
           search: Tool.init(websearch),
           skill: Tool.init(skilltool),
           identity: Tool.init(identity),
+          raeInspect: Tool.init(raeInspect),
+          graphifyMap: Tool.init(graphifyMap),
+          ponytailAudit: Tool.init(ponytailAudit),
+          vercelDeployCheck: Tool.init(vercelDeployCheck),
+          deepWiki: Tool.init(deepWiki),
+          toolSearch: Tool.init(toolSearch),
+          chatRagSearch: Tool.init(chatRagSearch),
+          chatRagRead: Tool.init(chatRagRead),
+          memoryObserveUser: Tool.init(memoryObserveUser),
+          memoryRecordMistake: Tool.init(memoryRecordMistake),
+          memoryRecordUpgrade: Tool.init(memoryRecordUpgrade),
+          memoryRecall: Tool.init(memoryRecall),
+          computerUse: Effect.all(computerUseTools.map((t) => Tool.init(t))),
+          browser: Effect.all(browserTools.map((t) => Tool.init(t))),
           patch: Tool.init(patchtool),
           question: Tool.init(question),
           lsp: Tool.init(lsptool),
@@ -241,6 +282,20 @@ const layer = Layer.effect(
             tool.search,
             tool.skill,
             tool.identity,
+            tool.raeInspect,
+            tool.graphifyMap,
+            tool.ponytailAudit,
+            tool.vercelDeployCheck,
+            tool.deepWiki,
+            tool.toolSearch,
+            tool.chatRagSearch,
+            tool.chatRagRead,
+            tool.memoryObserveUser,
+            tool.memoryRecordMistake,
+            tool.memoryRecordUpgrade,
+            tool.memoryRecall,
+            ...tool.computerUse,
+            ...tool.browser,
             tool.patch,
             ...(tool.execute ? [tool.execute] : []),
             ...(flags.experimentalLspTool ? [tool.lsp] : []),
@@ -296,7 +351,6 @@ const layer = Layer.effect(
         const usePatch =
           input.modelID.includes("gpt-") && !input.modelID.includes("oss") && !input.modelID.includes("gpt-4")
         if (tool.id === ApplyPatchTool.id) return usePatch
-        if (tool.id === EditTool.id || tool.id === WriteTool.id) return !usePatch
 
         return true
       })

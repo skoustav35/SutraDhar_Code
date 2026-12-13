@@ -359,6 +359,8 @@ describe("Project.fromDirectory with worktrees", () => {
       const next = yield* project.fromDirectory(clone)
 
       expect(next.project.id).toBe(result.project.id)
+      expect(next.project.sandboxes).not.toContain(clone)
+      expect(next.project.sandboxes).toEqual([])
     }),
   )
 

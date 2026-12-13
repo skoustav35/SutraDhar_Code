@@ -10,7 +10,9 @@ export function openSutradharAuthDialog(dialog: ReturnType<typeof useDialog>, au
 export const DialogSutradharAuth: Component<{ autoCloseOnAuth?: boolean }> = (props) => {
   const dialog = useDialog()
   const auth = useSutradharAuth()
+  const [authMode, setAuthMode] = createSignal<"login" | "signup">("login")
   const [googleEmail, setGoogleEmail] = createSignal("")
+  const [password, setPassword] = createSignal("")
   const [googleName, setGoogleName] = createSignal("")
   const [submitting, setSubmitting] = createSignal(false)
 
@@ -25,7 +27,7 @@ export const DialogSutradharAuth: Component<{ autoCloseOnAuth?: boolean }> = (pr
     if (submitting()) return
     setSubmitting(true)
     try {
-      const ok = await auth.signInWithGoogleEmail(googleEmail(), googleName())
+      const ok = await auth.signInWithEmailPassword(googleEmail(), password(), authMode(), googleName())
       if (ok && props.autoCloseOnAuth !== false) {
         dialog.close()
       }
@@ -155,15 +157,32 @@ export const DialogSutradharAuth: Component<{ autoCloseOnAuth?: boolean }> = (pr
                 onSubmit={handleDirectSubmit}
                 class="space-y-2.5 rounded-2xl border border-[#bae6fd] bg-white/75 p-3.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-md"
               >
-                <div class="flex items-center justify-between">
+                <div class="flex items-center justify-between gap-2">
                   <span class="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0369a1]">
-                    Or Instant In-App Google Sign-In
+                    Or Email &amp; Password
                   </span>
-                  <span class="rounded-full bg-[#e0f2fe] px-2 py-0.5 text-[9.5px] font-semibold text-[#0284c7]">
-                    1-Click Verify
-                  </span>
+                  <div class="flex items-center gap-1 rounded-full bg-[#e0f2fe] p-0.5 text-[10px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setAuthMode("login")}
+                      class={`rounded-full px-2 py-0.5 transition ${
+                        authMode() === "login" ? "bg-[#0284c7] text-white" : "text-[#0369a1]"
+                      }`}
+                    >
+                      Sign In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAuthMode("signup")}
+                      class={`rounded-full px-2 py-0.5 transition ${
+                        authMode() === "signup" ? "bg-[#0284c7] text-white" : "text-[#0369a1]"
+                      }`}
+                    >
+                      Sign Up
+                    </button>
+                  </div>
                 </div>
-                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Show when={authMode() === "signup"}>
                   <input
                     type="text"
                     value={googleName()}
@@ -171,6 +190,8 @@ export const DialogSutradharAuth: Component<{ autoCloseOnAuth?: boolean }> = (pr
                     placeholder="Your Name (optional)"
                     class="w-full rounded-xl border border-[#bae6fd] bg-white px-3 py-2 text-xs text-[#0f172a] outline-none transition placeholder:text-[#94a3b8] focus:border-[#0284c7] focus:ring-2 focus:ring-[#38bdf8]/20"
                   />
+                </Show>
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input
                     type="email"
                     required
@@ -179,13 +200,30 @@ export const DialogSutradharAuth: Component<{ autoCloseOnAuth?: boolean }> = (pr
                     placeholder="your.name@gmail.com"
                     class="w-full rounded-xl border border-[#bae6fd] bg-white px-3 py-2 text-xs text-[#0f172a] outline-none transition placeholder:text-[#94a3b8] focus:border-[#0284c7] focus:ring-2 focus:ring-[#38bdf8]/20"
                   />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password()}
+                    onInput={(e) => setPassword(e.currentTarget.value)}
+                    placeholder="Password (min 6 chars)"
+                    class="w-full rounded-xl border border-[#bae6fd] bg-white px-3 py-2 text-xs text-[#0f172a] outline-none transition placeholder:text-[#94a3b8] focus:border-[#0284c7] focus:ring-2 focus:ring-[#38bdf8]/20"
+                  />
                 </div>
                 <button
                   type="submit"
                   disabled={submitting()}
                   class="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#0284c7] to-[#2563eb] px-3 py-2.5 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(2,132,199,0.28)] transition hover:brightness-105 active:scale-[0.99]"
                 >
-                  <span>{submitting() ? "Connecting Google Account…" : "Connect Google Account Instantly →"}</span>
+                  <span>
+                    {submitting()
+                      ? authMode() === "signup"
+                        ? "Creating Account…"
+                        : "Signing In…"
+                      : authMode() === "signup"
+                        ? "Create Verified Account →"
+                        : "Sign In with Email & Password →"}
+                  </span>
                 </button>
               </form>
             </div>

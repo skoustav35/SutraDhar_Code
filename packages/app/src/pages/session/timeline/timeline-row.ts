@@ -39,6 +39,9 @@ export namespace TimelineRow {
   export class Retry extends Data.TaggedClass("Retry")<{
     userMessageID: string
   }> {}
+  export class Sponsored extends Data.TaggedClass("Sponsored")<{
+    userMessageID: string
+  }> {}
 
   export type TimelineRow =
     | TurnGap
@@ -50,6 +53,7 @@ export namespace TimelineRow {
     | DiffSummary
     | Error
     | Retry
+    | Sponsored
 
   export const key = (row: TimelineRow) => {
     switch (row._tag) {
@@ -71,6 +75,8 @@ export namespace TimelineRow {
         return `error:${row.userMessageID}`
       case "Retry":
         return `retry:${row.userMessageID}`
+      case "Sponsored":
+        return `sponsored:${row.userMessageID}`
     }
   }
 

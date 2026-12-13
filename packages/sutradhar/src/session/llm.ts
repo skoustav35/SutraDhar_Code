@@ -1,10 +1,13 @@
 import { LayerNode } from "@sutradhar/core/effect/layer-node"
+import type { AgentHarness } from "@sutradhar/core/harness"
 import { llmClient } from "@sutradhar/core/effect/app-node-platform"
 import { PermissionV1 } from "@sutradhar/core/v1/permission"
 import { Provider } from "@/provider/provider"
 import { SessionV1 } from "@sutradhar/core/v1/session"
 import { serviceUse } from "@sutradhar/core/effect/service-use"
 import { Context, Effect, Layer } from "effect"
+import { NamedError } from "@sutradhar/core/util/error"
+import { appUpdateRequiredMessage, getAppUpdateRequired } from "@sutradhar/core/update-gate"
 import * as Stream from "effect/Stream"
 import { streamText, wrapLanguageModel, type ModelMessage, type Tool } from "ai"
 import type { LLMEvent } from "@sutradhar/llm"
@@ -39,6 +42,7 @@ export type StreamInput = {
   parentSessionID?: string
   model: Provider.Model
   agent: Agent.Info
+  harness?: AgentHarness
   permission?: PermissionV1.Ruleset
   system: string[]
   messages: ModelMessage[]
@@ -46,6 +50,9 @@ export type StreamInput = {
   tools: Record<string, Tool>
   retries?: number
   toolChoice?: "auto" | "required" | "none"
+  enforceFreePouch?: boolean
+  /** Admin Fast Mode: bypasses the 25-30 TPS Virtual Token Pouch even in Free tier. */
+  bypassVirtualPouch?: boolean
 }
 
 export type StreamRequest = StreamInput & {
@@ -84,6 +91,10 @@ const live: Layer.Layer<
     const flags = yield* RuntimeFlags.Service
 
     const run = Effect.fn("LLM.run")(function* (input: StreamRequest) {
+      const updateGate = getAppUpdateRequired()
+      if (updateGate.required) {
+        return yield* Effect.fail(new NamedError.Unknown({ message: appUpdateRequiredMessage(updateGate.version) }))
+      }
       yield* Effect.logInfo("stream", {
         providerID: input.model.providerID,
         modelID: input.model.id,

@@ -1,5 +1,5 @@
 import { createSimpleContext } from "@sutradhar/ui/context"
-import { createMemo } from "solid-js"
+import { createMemo, createSignal } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Persist, persisted } from "@/utils/persist"
 import {
@@ -26,6 +26,7 @@ export const { use: useSkills, provider: SkillsProvider } = createSimpleContext(
       Persist.global("skills.marketplace"),
       createStore<SkillsState>({ ...DefaultState, installed: { ...DefaultState.installed } }),
     )
+    const [selectedIds, setSelectedIds] = createSignal<string[]>([])
 
     const enabled = createMemo(() => new Set([...PREINSTALLED_SKILL_IDS, ...Object.keys(store.installed)]))
 
@@ -35,10 +36,41 @@ export const { use: useSkills, provider: SkillsProvider } = createSimpleContext(
 
     const available = createMemo(() => SKILLS_CATALOG.filter((skill) => !enabled().has(skill.id)))
 
+    const selected = createMemo(() =>
+      selectedIds()
+        .map((id) => skillByID(id))
+        .filter((item): item is SkillCatalogItem => Boolean(item && enabled().has(item.id))),
+    )
+
+    const isSelected = (id: string) => selectedIds().includes(id)
+
+    const attach = (id: string) => {
+      if (!enabled().has(id)) return
+      setSelectedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+    }
+
+    const detach = (id: string) => {
+      setSelectedIds((prev) => prev.filter((item) => item !== id))
+    }
+
+    const toggleAttach = (id: string) => {
+      if (!enabled().has(id)) return
+      setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
+    }
+
+    const clearSelected = () => setSelectedIds([])
+
     return {
       catalog: () => SKILLS_CATALOG,
       installed,
       available,
+      selected,
+      selectedIds,
+      isSelected,
+      attach,
+      detach,
+      toggleAttach,
+      clearSelected,
       isInstalled,
       isBuiltin: isPreinstalledSkill,
       byID: skillByID,
@@ -50,6 +82,7 @@ export const { use: useSkills, provider: SkillsProvider } = createSimpleContext(
       },
       uninstall(id: string) {
         if (!skillByID(id) || isPreinstalledSkill(id)) return
+        detach(id)
         setStore("installed", (current) => {
           const next = { ...current }
           delete next[id]

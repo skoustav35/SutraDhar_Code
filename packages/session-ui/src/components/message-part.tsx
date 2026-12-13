@@ -346,6 +346,148 @@ function PacedMarkdown(props: { text: string; cacheKey: string; streaming: boole
   )
 }
 
+function createSmoothThinkingStream(getValue: () => string, live: () => boolean, smooth: () => boolean) {
+  const reducedMotion =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      : false
+
+  const initial = getValue()
+  const shouldStartEmpty = !reducedMotion && smooth() && live()
+  const [value, setValue] = createSignal(shouldStartEmpty ? "" : initial)
+  let shownLength = shouldStartEmpty ? 0 : initial.length
+  let cursor = shownLength
+  let rafId: number | undefined
+  let lastTs = 0
+
+  const stop = () => {
+    if (rafId !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId)
+    }
+    rafId = undefined
+    lastTs = 0
+  }
+
+  const snap = (text: string) => {
+    stop()
+    shownLength = text.length
+    cursor = text.length
+    setValue(text)
+  }
+
+  const safeSliceEnd = (text: string, rawEnd: number) => {
+    const end = Math.min(text.length, Math.max(0, Math.floor(rawEnd)))
+    if (end > 0 && end < text.length) {
+      const code = text.charCodeAt(end - 1)
+      if (code >= 0xd800 && code <= 0xdbff) return Math.min(text.length, end + 1)
+    }
+    return end
+  }
+
+  const tick = (ts: number) => {
+    rafId = undefined
+    const target = getValue()
+    const isLive = live()
+    const useSmooth = !reducedMotion && smooth()
+
+    if (!useSmooth) {
+      snap(target)
+      return
+    }
+
+    if (target.length < shownLength) {
+      snap(target)
+      return
+    }
+
+    const backlog = target.length - cursor
+    if (backlog <= 0.01) {
+      if (shownLength !== target.length) {
+        shownLength = target.length
+        cursor = target.length
+        setValue(target)
+      }
+      lastTs = 0
+      return
+    }
+
+    const dt = lastTs > 0 ? Math.min(0.05, Math.max(0.004, (ts - lastTs) / 1000)) : 1 / 60
+    lastTs = ts
+
+    // Smoothly interpolate tokens arriving from the 25-30 TPS Virtual Pouch pipeline
+    // (~100-120 chars/sec at 4 chars/token) into fluid per-frame motion without ever
+    // accelerating past the 30 TPS pipeline cadence while live.
+    const cps = isLive
+      ? Math.max(72, Math.min(118, 72 + backlog * 2.4))
+      : Math.max(118, Math.min(260, 118 + backlog * 4))
+
+    cursor = Math.min(target.length, cursor + cps * dt)
+    const nextEnd = safeSliceEnd(target, cursor)
+    if (nextEnd !== shownLength) {
+      shownLength = nextEnd
+      setValue(target.slice(0, nextEnd))
+    }
+
+    if (shownLength < target.length) {
+      rafId = requestAnimationFrame(tick)
+    } else {
+      lastTs = 0
+    }
+  }
+
+  const schedule = () => {
+    if (rafId !== undefined || typeof requestAnimationFrame !== "function") return
+    rafId = requestAnimationFrame(tick)
+  }
+
+  createEffect(() => {
+    const target = getValue()
+    const isLive = live()
+    const useSmooth = !reducedMotion && smooth()
+
+    if (!useSmooth) {
+      snap(target)
+      return
+    }
+
+    if (target.length < shownLength) {
+      snap(target)
+      return
+    }
+
+    if (!isLive && shownLength === 0 && target.length > 0) {
+      snap(target)
+      return
+    }
+
+    if (target.length > shownLength) {
+      schedule()
+    }
+  })
+
+  onCleanup(() => {
+    stop()
+  })
+
+  return value
+}
+
+function extractReasoningHeading(text: string): string | undefined {
+  const normalized = text.replace(/\r\n?/g, "\n")
+  const matches = [
+    ...normalized.matchAll(/^(?:\s{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?|\s*(?:\*\*|__)([^*\n_]{3,90})(?:\*\*|__)\s*)$/gm),
+  ]
+  const last = matches.at(-1)
+  const raw = last?.[1] ?? last?.[2]
+  if (!raw) return undefined
+  const cleaned = raw
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[*_~]+/g, "")
+    .trim()
+  return cleaned || undefined
+}
+
 function relativizeProjectPath(path: string, directory?: string) {
   if (!path) return ""
   if (!directory) return path
@@ -844,6 +986,10 @@ function contextToolDetail(part: ToolPart): string | undefined {
   return undefined
 }
 
+function hasDirectorySegment(filePath: string | undefined) {
+  return Boolean(filePath && (filePath.includes("/") || filePath.includes("\\")))
+}
+
 function contextToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>) {
   const input = (part.state.input ?? {}) as Record<string, unknown>
   const path = typeof input.path === "string" ? input.path : "/"
@@ -852,12 +998,19 @@ function contextToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>) {
   const include = typeof input.include === "string" ? input.include : undefined
   const offset = typeof input.offset === "number" ? input.offset : undefined
   const limit = typeof input.limit === "number" ? input.limit : undefined
+  const endLine = typeof input.endLine === "number" ? input.endLine : undefined
+  const tail = typeof input.tail === "number" ? input.tail : undefined
 
   switch (part.tool) {
     case "read": {
       const args: string[] = []
-      if (offset !== undefined) args.push("offset=" + offset)
-      if (limit !== undefined) args.push("limit=" + limit)
+      if (tail !== undefined) {
+        args.push("tail=" + tail)
+      } else {
+        if (offset !== undefined) args.push("offset=" + offset)
+        if (endLine !== undefined) args.push("end=" + endLine)
+        else if (limit !== undefined) args.push("limit=" + limit)
+      }
       return {
         title: i18n.t("ui.tool.read"),
         subtitle: filePath ? getFilename(filePath) : "",
@@ -1512,7 +1665,7 @@ function ToolFileAccordion(props: { path: string; actions?: JSX.Element; childre
               <div data-slot="apply-patch-file-info">
                 <FileIcon node={{ path: props.path, type: "file" }} />
                 <div data-slot="apply-patch-file-name-container">
-                  <Show when={props.path.includes("/")}>
+                  <Show when={hasDirectorySegment(props.path)}>
                     <span data-slot="apply-patch-directory">{`\u202A${getDirectory(props.path)}\u202C`}</span>
                   </Show>
                   <span data-slot="apply-patch-filename">{getFilename(props.path)}</span>
@@ -1760,14 +1913,121 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
   const data = useData()
   const part = () => props.part as ReasoningPart
   const streaming = createMemo(
-    () => props.message.role === "assistant" && typeof (props.message as AssistantMessage).time.completed !== "number",
+    () =>
+      props.message.role === "assistant" &&
+      typeof (props.message as AssistantMessage).time.completed !== "number" &&
+      typeof part().time?.end !== "number",
   )
-  const text = () => readPartText(data.store.part_text_accum_delta, part())
+  const smoothEnabled = createMemo(() => data.streamThinking?.() ?? true)
+  const rawText = () => readPartText(data.store.part_text_accum_delta, part())
+  const displayedText = createSmoothThinkingStream(rawText, streaming, smoothEnabled)
+  const activeHeading = createMemo(() => extractReasoningHeading(displayedText() || rawText()))
+
+  const [manualOpen, setManualOpen] = createSignal<boolean | undefined>(undefined)
+  const [elapsedSec, setElapsedSec] = createSignal(0)
+  const [scrollEl, setScrollEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  let userScrolledUp = false
+
+  const isOpen = createMemo(() => {
+    const manual = manualOpen()
+    if (manual !== undefined) return manual
+    return streaming() && smoothEnabled()
+  })
+
+  createEffect(() => {
+    const start = part().time?.start
+    const end = part().time?.end
+    if (typeof start === "number" && typeof end === "number" && end >= start) {
+      setElapsedSec(Math.max(1, Math.round((end - start) / 1000)))
+      return
+    }
+    if (!streaming()) return
+    const origin = typeof start === "number" ? start : Date.now()
+    const update = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - origin) / 1000)))
+    update()
+    const timer = setInterval(update, 1000)
+    onCleanup(() => clearInterval(timer))
+  })
+
+  createEffect(() => {
+    const text = displayedText()
+    const el = scrollEl()
+    if (!el || !isOpen() || !streaming() || userScrolledUp || !text) return
+    el.scrollTop = el.scrollHeight
+  })
+
+  const durationLabel = createMemo(() => {
+    const sec = elapsedSec()
+    if (streaming()) return sec > 0 ? `${sec}s` : ""
+    if (sec > 0) return `Thought for ${sec}s`
+    return "Thought process"
+  })
+
+  const handleScroll = (e: Event) => {
+    const el = e.currentTarget as HTMLDivElement
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    userScrolledUp = distFromBottom > 24
+  }
 
   return (
-    <Show when={text()}>
-      <div data-component="reasoning-part" data-timeline-part-id={part().id}>
-        <PacedMarkdown text={text()} cacheKey={part().id} streaming={streaming()} />
+    <Show when={rawText()}>
+      <div
+        data-component="reasoning-part"
+        data-timeline-part-id={part().id}
+        data-streaming={streaming() ? "true" : "false"}
+        data-open={isOpen() ? "true" : "false"}
+        data-smooth={smoothEnabled() ? "true" : "false"}
+      >
+        <button
+          type="button"
+          data-slot="reasoning-header"
+          aria-expanded={isOpen()}
+          onClick={() => {
+            userScrolledUp = false
+            setManualOpen(!isOpen())
+          }}
+        >
+          <span data-slot="reasoning-orb" aria-hidden="true">
+            <span data-slot="reasoning-indicator" />
+          </span>
+          <span data-slot="reasoning-title">
+            <Show when={streaming()} fallback={<span>{durationLabel()}</span>}>
+              <TextShimmer text="Thinking" />
+              <Show when={durationLabel()}>
+                <span data-slot="reasoning-timer">{durationLabel()}</span>
+              </Show>
+            </Show>
+          </span>
+          <Show when={activeHeading()}>
+            {(heading) => <span data-slot="reasoning-heading">{heading()}</span>}
+          </Show>
+          <span data-slot="reasoning-chevron" aria-hidden="true">
+            <Icon name="chevron-down" size="small" />
+          </span>
+        </button>
+
+        <div data-slot="reasoning-collapse" data-open={isOpen() ? "true" : "false"}>
+          <div data-slot="reasoning-collapse-inner">
+            <div data-slot="reasoning-stage" data-streaming={streaming() ? "true" : "false"}>
+              <span data-slot="reasoning-rail" aria-hidden="true" />
+              <div
+                ref={setScrollEl}
+                data-slot="reasoning-scroll"
+                data-streaming={streaming() ? "true" : "false"}
+                onScroll={handleScroll}
+              >
+                <Show when={displayedText()}>
+                  <div data-slot="reasoning-markdown-wrap">
+                    <Markdown text={displayedText()} cacheKey={part().id} streaming={streaming()} />
+                    <Show when={streaming() && smoothEnabled()}>
+                      <span data-slot="reasoning-caret" aria-hidden="true" />
+                    </Show>
+                  </div>
+                </Show>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </Show>
   )
@@ -1778,9 +2038,41 @@ ToolRegistry.register({
   render(props) {
     const data = useData()
     const i18n = useI18n()
-    const args: string[] = []
-    if (props.input.offset) args.push("offset=" + props.input.offset)
-    if (props.input.limit) args.push("limit=" + props.input.limit)
+    const fileComponent = useFileComponent()
+    const args = createMemo(() => {
+      const list: string[] = []
+      if (props.input.tail !== undefined) {
+        list.push("tail=" + props.input.tail)
+      } else {
+        if (props.input.offset) list.push("offset=" + props.input.offset)
+        if (props.input.endLine) list.push("end=" + props.input.endLine)
+        else if (props.input.limit) list.push("limit=" + props.input.limit)
+      }
+      const disp = props.metadata?.display as
+        | { type?: string; lineStart?: number; lineEnd?: number; totalLines?: number; totalEntries?: number }
+        | undefined
+      if (props.status === "completed" && disp) {
+        if (disp.type === "file" && typeof disp.lineStart === "number" && typeof disp.lineEnd === "number") {
+          const total = typeof disp.totalLines === "number" ? ` / ${disp.totalLines}` : ""
+          list.push(`L${disp.lineStart}-${disp.lineEnd}${total}`)
+        } else if (disp.type === "directory" && typeof disp.totalEntries === "number") {
+          list.push(`${disp.totalEntries} entries`)
+        }
+      }
+      return list
+    })
+    const display = createMemo(() => {
+      if (props.status !== "completed") return undefined
+      const disp = props.metadata?.display as
+        | {
+            type?: "file" | "directory"
+            path?: string
+            text?: string
+            entries?: string[]
+          }
+        | undefined
+      return disp
+    })
     const loaded = createMemo(() => {
       if (props.status !== "completed") return []
       const value = props.metadata.loaded
@@ -1792,12 +2084,48 @@ ToolRegistry.register({
         <BasicTool
           {...props}
           icon="glasses"
+          defer={props.deferContent !== false}
           trigger={{
             title: i18n.t("ui.tool.read"),
             subtitle: props.input.filePath ? getFilename(props.input.filePath) : "",
-            args,
+            args: args(),
           }}
-        />
+        >
+          <Show when={display()}>
+            {(disp) => (
+              <Switch>
+                <Match when={disp().type === "file" && typeof disp().text === "string"}>
+                  <div data-component="write-content">
+                    <Dynamic
+                      component={fileComponent}
+                      mode="text"
+                      file={{
+                        name: disp().path || props.input.filePath || "",
+                        contents: disp().text!,
+                        cacheKey: checksum(disp().text!),
+                      }}
+                      overflow="scroll"
+                      onRendered={props.onContentRendered}
+                    />
+                  </div>
+                </Match>
+                <Match when={disp().type === "directory" && Array.isArray(disp().entries)}>
+                  <div
+                    data-component="tool-output"
+                    data-scrollable
+                    tabIndex={0}
+                    role="region"
+                    aria-label={i18n.t("ui.scrollView.ariaLabel")}
+                  >
+                    <pre>
+                      <code>{disp().entries!.join("\n")}</code>
+                    </pre>
+                  </div>
+                </Match>
+              </Switch>
+            )}
+          </Show>
+        </BasicTool>
         <For each={loaded()}>
           {(filepath) => (
             <div data-component="tool-loaded-file">
@@ -2179,6 +2507,10 @@ ToolRegistry.register({
       },
     )
 
+    const batchEdits = () =>
+      Array.isArray(props.input.edits)
+        ? (props.input.edits as Array<{ oldString?: string; newString?: string }>)
+        : undefined
     const fileCompProps = createMemo(() => {
       try {
         const source = diffSource()
@@ -2188,14 +2520,21 @@ ToolRegistry.register({
         }
       } catch {}
 
+      const list = batchEdits()
       return {
         before: {
           name: props.metadata?.filediff?.file || props.input.filePath,
-          contents: props.metadata?.filediff?.before || props.input.oldString || "",
+          contents:
+            props.metadata?.filediff?.before ||
+            props.input.oldString ||
+            (list ? list.map((e) => e.oldString ?? "").join("\n...\n") : ""),
         },
         after: {
           name: props.metadata?.filediff?.file || props.input.filePath,
-          contents: props.metadata?.filediff?.after || props.input.newString || "",
+          contents:
+            props.metadata?.filediff?.after ||
+            props.input.newString ||
+            (list ? list.map((e) => e.newString ?? "").join("\n...\n") : ""),
         },
       }
     })
@@ -2216,8 +2555,11 @@ ToolRegistry.register({
                   <Show when={!pending()}>
                     <span data-slot="message-part-title-filename">{filename()}</span>
                   </Show>
+                  <Show when={!pending() && (batchEdits()?.length ?? 0) > 1}>
+                    <span data-slot="basic-tool-tool-arg">{batchEdits()!.length} edits</span>
+                  </Show>
                 </div>
-                <Show when={!pending() && props.input.filePath?.includes("/")}>
+                <Show when={!pending() && hasDirectorySegment(props.input.filePath)}>
                   <div data-slot="message-part-path">
                     <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
                   </div>
@@ -2264,9 +2606,22 @@ ToolRegistry.register({
     const i18n = useI18n()
     const fileComponent = useFileComponent()
     const diagnostics = createMemo(() => getDiagnostics(props.metadata.diagnostics, props.input.filePath))
-    const path = createMemo(() => props.input.filePath || "")
+    const path = createMemo(() => props.metadata?.filediff?.file || props.input.filePath || "")
     const filename = () => getFilename(props.input.filePath ?? "")
     const pending = () => props.status === "pending" || props.status === "running"
+    const fileDiffProps = createMemo(() => {
+      try {
+        const filediff = props.metadata?.filediff
+        if (!props.metadata?.exists || !filediff?.patch) return undefined
+        const resolved = resolveFileDiff({
+          file: filediff.file || props.input.filePath || "",
+          patch: typeof filediff.patch === "string" ? filediff.patch : undefined,
+        })
+        if (resolved) return { fileDiff: resolved, hunkSeparators: resolved.isPartial ? "simple" : "line-info-basic" }
+      } catch {}
+      return undefined
+    })
+
     return (
       <div data-component="write-tool">
         <BasicTool
@@ -2284,31 +2639,59 @@ ToolRegistry.register({
                     <span data-slot="message-part-title-filename">{filename()}</span>
                   </Show>
                 </div>
-                <Show when={!pending() && props.input.filePath?.includes("/")}>
+                <Show when={!pending() && hasDirectorySegment(props.input.filePath)}>
                   <div data-slot="message-part-path">
                     <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
                   </div>
                 </Show>
               </div>
-              <div data-slot="message-part-actions">{/* <DiffChanges diff={diff} /> */}</div>
+              <div data-slot="message-part-actions">
+                <Show when={!pending() && props.metadata.filediff}>
+                  <DiffChanges changes={props.metadata.filediff} />
+                </Show>
+              </div>
             </div>
           }
         >
-          <Show when={props.input.content && path()}>
-            <ToolFileAccordion path={path()}>
-              <div data-component="write-content">
-                <Dynamic
-                  component={fileComponent}
-                  mode="text"
-                  file={{
-                    name: props.input.filePath,
-                    contents: props.input.content,
-                    cacheKey: checksum(props.input.content),
-                  }}
-                  overflow="scroll"
-                  onRendered={props.onContentRendered}
-                />
-              </div>
+          <Show when={(props.input.content !== undefined || fileDiffProps()) && path()}>
+            <ToolFileAccordion
+              path={path()}
+              actions={
+                <Show when={!pending() && props.metadata.filediff}>
+                  <DiffChanges changes={props.metadata.filediff!} />
+                </Show>
+              }
+            >
+              <Show
+                when={fileDiffProps()}
+                fallback={
+                  <div data-component="write-content">
+                    <Dynamic
+                      component={fileComponent}
+                      mode="text"
+                      file={{
+                        name: props.input.filePath,
+                        contents: props.input.content ?? "",
+                        cacheKey: checksum(props.input.content ?? ""),
+                      }}
+                      overflow="scroll"
+                      onRendered={props.onContentRendered}
+                    />
+                  </div>
+                }
+              >
+                {(diffProps) => (
+                  <div data-component="edit-content">
+                    <Dynamic
+                      component={fileComponent}
+                      mode="diff"
+                      virtualize={props.virtualizeDiff}
+                      onRendered={props.onContentRendered}
+                      {...diffProps()}
+                    />
+                  </div>
+                )}
+              </Show>
             </ToolFileAccordion>
           </Show>
           <DiagnosticsDisplay diagnostics={diagnostics()} />
@@ -2394,7 +2777,7 @@ ToolRegistry.register({
                                 <div data-slot="apply-patch-file-info">
                                   <FileIcon node={{ path: file.relativePath, type: "file" }} />
                                   <div data-slot="apply-patch-file-name-container">
-                                    <Show when={file.relativePath.includes("/")}>
+                                    <Show when={hasDirectorySegment(file.relativePath)}>
                                       <span data-slot="apply-patch-directory">{`\u202A${getDirectory(file.relativePath)}\u202C`}</span>
                                     </Show>
                                     <span data-slot="apply-patch-filename">{getFilename(file.relativePath)}</span>

@@ -180,6 +180,12 @@ const layer = Layer.effect(
                 },
                 edit: {
                   "*": "deny",
+                  "implementationplan.md": "allow",
+                  "**/implementationplan.md": "allow",
+                  "implementation.md": "allow",
+                  "**/implementation.md": "allow",
+                  "sutradhar.md": "allow",
+                  "progress.md": "allow",
                   [path.join(Storage.PROJECT_DIR, "plans", "*.md")]: "allow",
                   [path.relative(ctx.worktree, path.join(Global.Path.data, path.join("plans", "*.md")))]: "allow",
                 },
@@ -306,7 +312,7 @@ const layer = Layer.effect(
             permission: Permission.merge(
               defaults,
               Permission.fromConfig(profile.permission),
-              Permission.fromConfig(readonlyExternalDirectory),
+              Permission.fromConfig({ external_directory: readonlyExternalDirectory }),
               user,
             ),
             mode: profile.mode,

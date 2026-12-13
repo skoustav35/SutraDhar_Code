@@ -27,7 +27,6 @@ import {
 } from "@/context/prompt"
 import { useLayout } from "@/context/layout"
 import { useSDK } from "@/context/sdk"
-import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 import { useComments } from "@/context/comments"
 import { useSkills } from "@/context/skills"
@@ -81,8 +80,11 @@ import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
+import { useSyncModelsAndApi } from "@/utils/sync-models-api"
 import { showToast } from "@/utils/toast"
 import { ImagePreview } from "@sutradhar/ui/image-preview"
+import { PromptPetControl } from "@/components/pet/prompt-pet-control"
+import { useSutradharPet } from "@/context/pet"
 import type { ReferenceInfo } from "@sutradhar/sdk/v2/client"
 
 export { createPromptInputHistory }
@@ -118,8 +120,8 @@ const EXAMPLES = [
 
 export const PromptInput: Component<PromptInputProps> = (props) => {
   const sdk = useSDK()
-  const serverSDK = useServerSDK()
-  const syncModels = () => serverSDK().client.global.dispose().then(() => undefined)
+  const syncModelsApi = useSyncModelsAndApi()
+  const syncModels = () => syncModelsApi.sync().then(() => undefined)
 
   const sync = useSync()
   const files = useFile()
@@ -132,6 +134,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const permission = usePermission()
   const language = useLanguage()
   const platform = usePlatform()
+  const pet = useSutradharPet()
   const tabs = () => props.controls.session.tabs
   let editorRef!: HTMLDivElement
   let fileInputRef: HTMLInputElement | undefined
@@ -742,16 +745,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (cmd.id.startsWith("skills.")) {
       const skill = skills.installed().find((entry) => `skills.${entry.id}` === cmd.id)
       if (!skill) return
-      const text = skills.prompt(skill)
-      if (menu) {
-        editorRef.focus()
-        setCursorPosition(editorRef, 0)
-        addPart({ type: "text", content: text, start: 0, end: text.length })
-        focusEditorEnd()
-        return
+      skills.attach(skill.id)
+      if (!menu) {
+        setEditorText("")
+        prompt.set([{ type: "text", content: "", start: 0, end: 0 }, ...images], 0)
       }
-      setEditorText(text)
-      prompt.set([{ type: "text", content: text, start: 0, end: text.length }, ...images], text.length)
       focusEditorEnd()
       return
     }
@@ -1467,6 +1465,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     restoreEndOnFocus = true
     props.ref?.(el)
   }
+
+  onCleanup(
+    pet.registerPromptResponder({
+      submitPrompt: async (text) => {
+        const clean = text.trim()
+        if (!clean) return
+        setStore("mode", "normal")
+        prompt.set([{ type: "text", content: clean, start: 0, end: clean.length }], clean.length)
+        await handleSubmit(new Event("submit"))
+      },
+      stopGeneration: () => abort(),
+    }),
+  )
   return (
     <div class="relative size-full flex flex-col gap-0">
       {(promptReady(), null)}
@@ -1609,7 +1620,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               }}
             />
 
-            <div class="flex items-center gap-1 pointer-events-auto">
+            <div class="flex items-center gap-1.5 pointer-events-auto">
+              <PromptPetControl />
               <Tooltip placement="top" inactive={!working() && blank()} value={tip()}>
                 <IconButton
                   data-action="prompt-submit"
@@ -1715,27 +1727,23 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       data-component="prompt-model-control"
                       classList={{ "animate-in fade-in duration-300": providersShouldFadeIn() }}
                     >
-                      <Show
-                        when={props.controls.model.paid}
-                        fallback={
-                          <TooltipKeybind
-                            placement="top"
-                            gutter={4}
-                            title={language.t("command.model.choose")}
-                            keybind={command.keybind("model.choose")}
-                          >
+                      <TooltipKeybind
+                        placement="top"
+                        gutter={4}
+                        title={language.t("command.model.choose")}
+                        keybind={command.keybind("model.choose")}
+                      >
+                        <ModelSelectorPopover
+                          model={props.controls.model.selection}
+                          onSync={syncModels}
+                          trigger={(triggerProps) => (
                             <Button
-                              data-action="prompt-model"
-                              as="div"
+                              {...triggerProps}
                               variant="ghost"
                               size="normal"
-                              class="min-w-0 max-w-[320px] text-13-regular text-text-base group"
                               style={control()}
-                              onClick={() => {
-                                dialog.show(() => (
-                                  <DialogSelectModelUnpaid model={props.controls.model.selection} onSync={syncModels} />
-                                ))
-                              }}
+                              class="min-w-0 max-w-[320px] text-13-regular text-text-base group"
+                              data-action="prompt-model"
                             >
                               <Show when={props.controls.model.selection.current()?.provider?.id}>
                                 <ProviderIcon
@@ -1750,75 +1758,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                               </span>
                               <Icon name="chevron-down" size="small" class="shrink-0" />
                             </Button>
-                          </TooltipKeybind>
-                        }
-                      >
-                        <TooltipKeybind
-                          placement="top"
-                          gutter={4}
-                          title={language.t("command.model.choose")}
-                          keybind={command.keybind("model.choose")}
-                        >
-                          <ModelSelectorPopover
-                            model={props.controls.model.selection}
-                            onSync={syncModels}
-                            trigger={(triggerProps) => (
-                              <Button
-                                {...triggerProps}
-                                variant="ghost"
-                                size="normal"
-                                style={control()}
-                                class="min-w-0 max-w-[320px] text-13-regular text-text-base group"
-                                data-action="prompt-model"
-                              >
-                                <Show when={props.controls.model.selection.current()?.provider?.id}>
-                                  <ProviderIcon
-                                    id={props.controls.model.selection.current()?.provider?.id ?? ""}
-                                    class="size-4 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity duration-150"
-                                    style={{ "will-change": "opacity", transform: "translateZ(0)" }}
-                                  />
-                                </Show>
-                                <span class="truncate">
-                                  {props.controls.model.selection.current()?.name ??
-                                    language.t("dialog.model.select.title")}
-                                </span>
-                                <Icon name="chevron-down" size="small" class="shrink-0" />
-                              </Button>
-                            )}
-                            onClose={restoreFocus}
-                          />
-                        </TooltipKeybind>
-                      </Show>
+                          )}
+                          onClose={restoreFocus}
+                        />
+                      </TooltipKeybind>
                     </div>
-                    <Show when={showVariantControl()}>
-                      <div
-                        data-component="prompt-variant-control"
-                        classList={{ "animate-in fade-in duration-300": providersShouldFadeIn() }}
-                      >
-                        <TooltipKeybind
-                          placement="top"
-                          gutter={4}
-                          title={language.t("command.model.variant.cycle")}
-                          keybind={command.keybind("model.variant.cycle")}
-                        >
-                          <Select
-                            size="normal"
-                            options={variants()}
-                            current={props.controls.model.selection.variant.current() ?? "default"}
-                            label={(x) => (x === "default" ? language.t("common.default") : x)}
-                            onSelect={(value) => {
-                              props.controls.model.selection.variant.set(value === "default" ? undefined : value)
-                              restoreFocus()
-                            }}
-                            class="capitalize max-w-[160px] text-text-base"
-                            valueClass="truncate text-13-regular text-text-base"
-                            triggerStyle={control()}
-                            triggerProps={{ "data-action": "prompt-model-variant" }}
-                            variant="ghost"
-                          />
-                        </TooltipKeybind>
-                      </div>
-                    </Show>
                   </Show>
                 </Show>
               </div>

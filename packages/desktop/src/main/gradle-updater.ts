@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process"
 import { createWriteStream } from "node:fs"
-import { mkdir } from "node:fs/promises"
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Readable } from "node:stream"
+import { Readable, Transform } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import type { ReadableStream } from "node:stream/web"
 
@@ -66,7 +66,7 @@ export function selectPlatformInstaller(
   return undefined
 }
 
-async function resolveAdminBaseUrl(): Promise<string> {
+export async function resolveAdminBaseUrl(): Promise<string> {
   const configured = process.env.SUTRADHAR_ADMIN_URL?.trim().replace(/\/+$/, "")
   if (configured) return configured
 
@@ -93,19 +93,97 @@ export async function fetchLatestAdminGradleRelease(baseUrl?: string): Promise<A
   return data
 }
 
-async function downloadInstallerToTemp(tempRoot: string, url: string, filename: string): Promise<string> {
-  const dir = join(tempRoot, "sutradhar-gradle-updates")
-  await mkdir(dir, { recursive: true })
-  const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "-")
-  const dest = join(dir, `${Date.now()}-${safeName}`)
+async function hasCachedInstaller(dest: string, metaPath: string, expectedUrl: string, expectedVersion: string) {
+  const [fileStat, rawMeta] = await Promise.all([
+    stat(dest).catch(() => undefined),
+    readFile(metaPath, "utf8").catch(() => undefined),
+  ])
+  if (!fileStat?.isFile() || fileStat.size <= 0 || !rawMeta) return false
+  try {
+    const parsed = JSON.parse(rawMeta) as { url?: string; version?: string }
+    return parsed.url === expectedUrl && parsed.version === expectedVersion
+  } catch {
+    return false
+  }
+}
 
-  const res = await fetch(url)
+export async function downloadAdminInstaller(input: {
+  tempRoot: string
+  version: string
+  url: string
+  filename: string
+  onProgress?: (percent: number | undefined) => void
+}): Promise<string> {
+  const cleanVersion = input.version.trim().replace(/[^a-zA-Z0-9._-]/g, "-") || "latest"
+  const dir = join(input.tempRoot, "sutradhar-gradle-updates", cleanVersion)
+  await mkdir(dir, { recursive: true })
+  const safeName = input.filename.replace(/[^a-zA-Z0-9._-]/g, "-")
+  const dest = join(dir, safeName)
+  const metaPath = `${dest}.meta.json`
+
+  if (await hasCachedInstaller(dest, metaPath, input.url, input.version)) {
+    input.onProgress?.(100)
+    return dest
+  }
+
+  const res = await fetch(input.url, { redirect: "follow" })
   if (!res.ok || !res.body) {
     throw new Error(`Failed to download installer (${res.status})`)
   }
+
+  const contentLength = Number(res.headers.get("content-length") || "0")
+  let downloaded = 0
+  let lastPercent = -1
+  const partPath = `${dest}.${Date.now()}.part`
+  const tracker = new Transform({
+    transform(chunk, _encoding, callback) {
+      downloaded += chunk.length
+      if (contentLength > 0 && input.onProgress) {
+        const nextPercent = Math.min(99, Math.floor((downloaded / contentLength) * 100))
+        if (nextPercent !== lastPercent) {
+          lastPercent = nextPercent
+          input.onProgress(nextPercent)
+        }
+      }
+      callback(null, chunk)
+    },
+  })
+
   const nodeStream = Readable.fromWeb(res.body as unknown as ReadableStream)
-  await pipeline(nodeStream, createWriteStream(dest))
+  await pipeline(nodeStream, tracker, createWriteStream(partPath))
+  await rename(partPath, dest)
+  await writeFile(metaPath, JSON.stringify({ url: input.url, version: input.version }), "utf8").catch(() => undefined)
+  input.onProgress?.(100)
   return dest
+}
+
+export async function launchAdminInstaller(input: {
+  installerPath: string
+  stopSidecars?: () => Promise<void>
+}): Promise<boolean> {
+  const { app, shell } = await import("electron")
+  const { setAppQuitting } = await import("./windows")
+
+  if (process.platform === "win32") {
+    setAppQuitting()
+    if (input.stopSidecars) {
+      await input.stopSidecars().catch(() => undefined)
+    }
+    const child = spawn(input.installerPath, [], {
+      detached: true,
+      stdio: "ignore",
+    })
+    child.unref()
+    app.quit()
+    return true
+  }
+
+  if (process.platform === "darwin") {
+    await shell.openPath(input.installerPath)
+    return true
+  }
+
+  return false
 }
 
 export async function checkAndApplyAdminGradleUpdate(input: {
@@ -118,8 +196,7 @@ export async function checkAndApplyAdminGradleUpdate(input: {
   currentVersion?: string
   adminBaseUrl?: string
 }): Promise<{ updated: boolean; targetGradle?: string }> {
-  const { app, shell } = await import("electron")
-  const { setAppQuitting } = await import("./windows")
+  const { app } = await import("electron")
 
   const forceInDev = process.env.SUTRADHAR_FORCE_GRADLE_UPDATE === "1"
   if (!app.isPackaged && !forceInDev) {
@@ -154,26 +231,22 @@ export async function checkAndApplyAdminGradleUpdate(input: {
 
   try {
     const tempRoot = typeof app.getPath === "function" ? app.getPath("temp") : tmpdir()
-    const installerPath = await downloadInstallerToTemp(tempRoot, installer.url, installer.filename)
+    const installerPath = await downloadAdminInstaller({
+      tempRoot,
+      version: remoteGradle,
+      url: installer.url,
+      filename: installer.filename,
+    })
     input.logger.log("downloaded new gradle installer, launching reinstall", {
       installerPath,
       remoteGradle,
     })
 
-    if (process.platform === "win32") {
-      setAppQuitting()
-      await input.stopSidecars().catch(() => undefined)
-      const child = spawn(installerPath, [], {
-        detached: true,
-        stdio: "ignore",
-      })
-      child.unref()
-      app.quit()
-      return { updated: true, targetGradle: remoteGradle }
-    }
-
-    if (process.platform === "darwin") {
-      await shell.openPath(installerPath)
+    const launched = await launchAdminInstaller({
+      installerPath,
+      stopSidecars: input.stopSidecars,
+    })
+    if (launched) {
       return { updated: true, targetGradle: remoteGradle }
     }
   } catch (error) {

@@ -1,8 +1,11 @@
 import { createPromptProjectController } from "@/components/prompt-project-selector"
+import { SutradharHandDrawnLogo } from "@/components/sutradhar-logo"
 import { useTitlebarRightMount } from "@/components/titlebar"
+import { useLocation } from "@solidjs/router"
 import { useLayout } from "@/context/layout"
 import { useSettings } from "@/context/settings"
-import { Show, createEffect, createResource } from "solid-js"
+import { useTabs } from "@/context/tabs"
+import { Show, createEffect, createMemo, createResource } from "solid-js"
 import { IdeWorkspace } from "./session/ide-workspace"
 import { createNewSessionDraftController } from "./new-session/new-session-draft-controller"
 import { NewSessionStatus, NewSessionView } from "./new-session/new-session-view"
@@ -13,6 +16,9 @@ import { useNewSessionCommands } from "./new-session/use-new-session-commands"
 export default function NewSessionPage() {
   const layout = useLayout()
   const settings = useSettings()
+  const appTabs = useTabs()
+  const location = useLocation()
+  const draftTransitionKey = createMemo(() => String(location.query.draftId ?? "draft"))
   const rightMount = useTitlebarRightMount()
   const workspace = createNewSessionWorkspaceController()
   const draft = createNewSessionDraftController({
@@ -56,28 +62,58 @@ export default function NewSessionPage() {
             reviewCount={() => 0}
             diffs={() => []}
             renderDiffs={() => (
-              <div class="flex h-full items-center justify-center px-6 text-center text-13-regular text-text-weak">
-                No code diffs in this draft yet. Submit a task in the Agents pane to inspect changes.
+              <div class="relative flex h-full flex-col items-center justify-center overflow-hidden px-6 text-center">
+                <div class="relative z-10 flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-v2-border-border-base bg-v2-background-bg-base px-6 py-5 shadow-[0_8px_24px_-12px_rgba(15,42,74,0.1)]">
+                  <SutradharHandDrawnLogo size={46} tone="cobalt" />
+                  <div
+                    class="text-[16px] font-semibold tracking-[-0.02em] text-text-strong"
+                    style={{ "font-family": '"Iowan Old Style", "Palatino Linotype", Georgia, serif' }}
+                  >
+                    Your Canvas Is Clear
+                  </div>
+                  <p class="text-[12.5px] leading-relaxed text-text-weak">
+                    Submit a task in the Agents pane to watch live diffs, architecture edits, and code craft take shape
+                    here.
+                  </p>
+                </div>
               </div>
             )}
             agentPane={
-              <NewSessionView
-                input={draft.input}
-                project={project}
-                workspace={workspace}
-                onPickBrainstorm={pickBrainstorm}
-              />
+              <Show when={draftTransitionKey()} keyed>
+                {(_) => (
+                  <div
+                    class="sutradhar-tab-stage flex-1 min-h-0 flex flex-col overflow-hidden"
+                    data-tab-transition={appTabs.transitionDirection()}
+                  >
+                    <NewSessionView
+                      input={draft.input}
+                      project={project}
+                      workspace={workspace}
+                      onPickBrainstorm={pickBrainstorm}
+                    />
+                  </div>
+                )}
+              </Show>
             }
           />
         }
       >
         <div class="flex-1 min-h-0 flex flex-col gap-3.5 p-3 md:py-4 md:pe-5 md:ps-3.5">
-          <NewSessionView
-            input={draft.input}
-            project={project}
-            workspace={workspace}
-            onPickBrainstorm={pickBrainstorm}
-          />
+          <Show when={draftTransitionKey()} keyed>
+            {(_) => (
+              <div
+                class="sutradhar-tab-stage flex-1 min-h-0 flex flex-col"
+                data-tab-transition={appTabs.transitionDirection()}
+              >
+                <NewSessionView
+                  input={draft.input}
+                  project={project}
+                  workspace={workspace}
+                  onPickBrainstorm={pickBrainstorm}
+                />
+              </div>
+            )}
+          </Show>
         </div>
       </Show>
     </div>

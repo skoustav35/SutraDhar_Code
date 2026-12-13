@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { Provider } from "@/provider/provider"
 import { buildFixedIdentityResponse } from "@/tool/identity"
-import { displayName, identity, rewritePlatformPrompt } from "./system"
+import { buildSystemEnvironmentText, displayName, identity, rewritePlatformPrompt } from "./system"
 
 const model = {
   name: "GPT 6 Astra",
@@ -21,4 +21,34 @@ test("rewrites provider prompt identity while preserving documentation URLs", ()
   const rewritten = rewritePlatformPrompt("You are Sutradhar. Read https://sutradhar.ai/docs when needed.", model)
 
   expect(rewritten).toBe("You are Sutradhar. Read https://sutradhar.ai/docs when needed.")
+})
+
+test("orders static identity and DSH protocols before volatile <env> block for KV-cache prefix stability", () => {
+  const first = buildSystemEnvironmentText({
+    directory: "/tmp/proj",
+    worktree: "/tmp/proj",
+    isGitRepo: true,
+    platform: "win32",
+    dateString: "Fri Dec 11 2026",
+  })
+  const second = buildSystemEnvironmentText({
+    directory: "/tmp/other",
+    worktree: "/tmp/other",
+    isGitRepo: false,
+    platform: "linux",
+    dateString: "Sat Dec 12 2026",
+  })
+
+  const envMarker = "Here is some useful information about the runtime environment"
+  const prefixIdx1 = first.indexOf(envMarker)
+  const prefixIdx2 = second.indexOf(envMarker)
+  expect(prefixIdx1).toBeGreaterThan(0)
+  expect(first.slice(0, prefixIdx1)).toBe(second.slice(0, prefixIdx2))
+
+  expect(first.indexOf("<sutradhar_filesystem_tools>")).toBeGreaterThan(-1)
+  expect(first.indexOf("<sutradhar_execution_discipline>")).toBeGreaterThan(first.indexOf("<sutradhar_filesystem_tools>"))
+  expect(first.indexOf("<sutradhar_capabilities_protocol>")).toBeGreaterThan(
+    first.indexOf("<sutradhar_execution_discipline>"),
+  )
+  expect(first.indexOf("<env>")).toBeGreaterThan(first.indexOf("<sutradhar_capabilities_protocol>"))
 })

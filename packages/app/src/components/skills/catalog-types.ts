@@ -24,6 +24,10 @@ export interface SkillCatalogItem {
   instructions: string
   /** Enabled out of the box. */
   preinstalled?: boolean
+  /** Distinguish first-class plugins from workflow skills in UI badges and composer sub-pills. */
+  kind?: "skill" | "plugin"
+  /** Optional preconfigured MCP server name powered by this plugin (auto-connected & status-badged). */
+  mcpServer?: string
 }
 
 export function skillInstructions(name: string, description: string, body: string): string {

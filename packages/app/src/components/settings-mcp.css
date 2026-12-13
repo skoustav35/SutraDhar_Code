@@ -1,0 +1,515 @@
+/* Clean, Mac-level MCP Settings Tab */
+
+.settings-mcp-root {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px 32px 36px;
+  width: 100%;
+  max-width: 880px;
+  color: var(--v2-text-text-base, #0f172a);
+  font-family: var(--v2-font-family-sans, -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif);
+}
+
+.settings-mcp-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-mcp-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-mcp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-mcp-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  color: var(--v2-text-text-base, #0f172a);
+}
+
+.settings-mcp-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.24);
+  color: #047857;
+  font-size: 11px;
+  font-weight: 560;
+}
+
+.settings-mcp-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--v2-text-text-muted, #64748b);
+}
+
+.settings-mcp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-mcp-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  width: 240px;
+  max-width: 100%;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--v2-border-border-base, rgba(15, 23, 42, 0.11));
+  background: var(--v2-background-bg-base, #ffffff);
+  color: var(--v2-icon-icon-muted, #64748b);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.settings-mcp-search:focus-within {
+  border-color: rgba(37, 99, 235, 0.42);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+.settings-mcp-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--v2-text-text-base, #0f172a);
+  font-size: 12.5px;
+}
+
+.settings-mcp-search input::placeholder {
+  color: var(--v2-text-text-faint, #94a3b8);
+}
+
+.settings-mcp-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.settings-mcp-filter-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--v2-text-text-muted, #64748b);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.settings-mcp-filter-btn:hover {
+  background: rgba(15, 23, 42, 0.045);
+  color: var(--v2-text-text-base, #0f172a);
+}
+
+.settings-mcp-filter-btn[data-active="true"] {
+  background: var(--v2-background-bg-base, #ffffff);
+  border-color: var(--v2-border-border-base, rgba(15, 23, 42, 0.11));
+  color: var(--v2-text-text-base, #0f172a);
+  font-weight: 560;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+/* 2-Column Clean Card Grid */
+.settings-mcp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+}
+
+.settings-mcp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 15px;
+  border-radius: 13px;
+  border: 1px solid var(--v2-border-border-muted, rgba(15, 23, 42, 0.08));
+  background: var(--v2-background-bg-base, #ffffff);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 6px 16px -10px rgba(15, 23, 42, 0.06);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.settings-mcp-card:hover {
+  border-color: var(--v2-border-border-base, rgba(15, 23, 42, 0.14));
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    0 10px 24px -12px rgba(15, 23, 42, 0.1);
+}
+
+.settings-mcp-card[data-configured="true"] {
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.settings-mcp-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-mcp-card-identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.settings-mcp-logo-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  flex: none;
+}
+
+.settings-mcp-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-mcp-card-name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.settings-mcp-card-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--v2-text-text-base, #0f172a);
+}
+
+.settings-mcp-card-desc {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--v2-text-text-muted, #64748b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-mcp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7.5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  flex: none;
+}
+
+.settings-mcp-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.settings-mcp-status[data-tone="connected"] {
+  background: rgba(16, 185, 129, 0.1);
+  color: #047857;
+}
+.settings-mcp-status[data-tone="connected"] .settings-mcp-status-dot {
+  background: #10b981;
+}
+
+.settings-mcp-status[data-tone="configured"] {
+  background: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+}
+.settings-mcp-status[data-tone="configured"] .settings-mcp-status-dot {
+  background: #3b82f6;
+}
+
+.settings-mcp-status[data-tone="failed"] {
+  background: rgba(239, 68, 68, 0.09);
+  color: #b91c1c;
+}
+.settings-mcp-status[data-tone="failed"] .settings-mcp-status-dot {
+  background: #ef4444;
+}
+
+.settings-mcp-status[data-tone="idle"] {
+  background: rgba(15, 23, 42, 0.045);
+  color: #64748b;
+}
+.settings-mcp-status[data-tone="idle"] .settings-mcp-status-dot {
+  background: #94a3b8;
+}
+
+/* One-Paste API Key Row */
+.settings-mcp-key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-mcp-key-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-mcp-key-label {
+  font-size: 11px;
+  font-weight: 520;
+  color: var(--v2-text-text-faint, #64748b);
+}
+
+.settings-mcp-docs-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 520;
+  cursor: pointer;
+}
+
+.settings-mcp-docs-link:hover {
+  text-decoration: underline;
+}
+
+.settings-mcp-key-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-mcp-key-input-wrap {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px 0 9px;
+  border-radius: 8.5px;
+  border: 1px solid var(--v2-border-border-base, rgba(15, 23, 42, 0.12));
+  background: var(--v2-background-bg-layer-01, #fafbfd);
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.settings-mcp-key-input-wrap:focus-within {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: var(--v2-background-bg-base, #ffffff);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+.settings-mcp-key-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--v2-text-text-base, #0f172a);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.settings-mcp-key-input::placeholder {
+  color: var(--v2-text-text-faint, #94a3b8);
+}
+
+.settings-mcp-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.settings-mcp-eye-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+  color: #334155;
+}
+
+.settings-mcp-connect-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8.5px;
+  border: 1px solid #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 540;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.settings-mcp-connect-btn:hover:not(:disabled) {
+  background: #1e293b;
+}
+
+.settings-mcp-connect-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.settings-mcp-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8.5px;
+  border: 1px solid var(--v2-border-border-base, rgba(15, 23, 42, 0.12));
+  background: var(--v2-background-bg-base, #ffffff);
+  color: var(--v2-text-text-muted, #475569);
+  font-size: 11.5px;
+  font-weight: 520;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.settings-mcp-ghost-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.06);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #b91c1c;
+}
+
+/* Custom MCP Section */
+.settings-mcp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--v2-border-border-muted, rgba(15, 23, 42, 0.07));
+}
+
+.settings-mcp-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-mcp-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v2-text-text-base, #0f172a);
+}
+
+.settings-mcp-custom-form {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1.2fr auto;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--v2-border-border-muted, rgba(15, 23, 42, 0.08));
+  background: var(--v2-background-bg-layer-01, #fafbfd);
+}
+
+@media (max-width: 720px) {
+  .settings-mcp-custom-form {
+    grid-template-columns: 1fr;
+  }
+}
+
+.settings-mcp-other-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-mcp-other-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--v2-border-border-muted, rgba(15, 23, 42, 0.08));
+  background: var(--v2-background-bg-base, #ffffff);
+}
+
+.settings-mcp-other-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-mcp-other-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--v2-text-text-base, #0f172a);
+}
+
+.settings-mcp-other-meta {
+  font-size: 11px;
+  color: var(--v2-text-text-faint, #64748b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Dark theme adjustments */
+[data-color-scheme="dark"] .settings-mcp-card,
+[data-color-scheme="dark"] .settings-mcp-other-row,
+.dark .settings-mcp-card,
+.dark .settings-mcp-other-row {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-color-scheme="dark"] .settings-mcp-connect-btn,
+.dark .settings-mcp-connect-btn {
+  background: #f8fafc;
+  border-color: #f8fafc;
+  color: #0f172a;
+}
+
+[data-color-scheme="dark"] .settings-mcp-connect-btn:hover:not(:disabled),
+.dark .settings-mcp-connect-btn:hover:not(:disabled) {
+  background: #e2e8f0;
+}

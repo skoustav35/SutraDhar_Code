@@ -8,6 +8,7 @@ import { FileIcon } from "@sutradhar/ui/file-icon"
 import { ResizeHandle } from "@sutradhar/ui/resize-handle"
 import { Tabs } from "@sutradhar/ui/tabs"
 import FileTree from "@/components/file-tree"
+import { SidebarAdCompartment } from "@/components/ads/ad-slots"
 import { useCommand } from "@/context/command"
 import { useFile } from "@/context/file"
 import { useLayout } from "@/context/layout"
@@ -113,12 +114,14 @@ export function IdeWorkspace(props: {
       data-component="ide-workspace"
       class="sutradhar-mode-enter flex flex-1 min-h-0 min-w-0 w-full overflow-hidden bg-v2-background-bg-deep p-2.5 sm:p-3 gap-2.5 sm:gap-3"
     >
-      {/* LEFT BUBBLE: File Explorer & Changes */}
+      {/* LEFT BUBBLE: File Explorer & Changes (top) + Dedicated Separated Ad Compartment (bottom) */}
       <aside
+        data-component="ide-explorer-sidebar"
         class={`shrink-0 hover:shadow-[var(--v2-elevation-floating)] ${bubbleShellClass}`}
         style={{ width: `clamp(190px, ${layout.ide.explorerWidth()}px, 26vw)` }}
       >
-        <div class="flex items-center justify-between gap-2 border-b border-border-weak-base/50 px-3 h-11 shrink-0">
+        <div class="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <div class="flex items-center justify-between gap-2 border-b border-border-weak-base/50 px-3 h-11 shrink-0">
           <div class="flex items-center gap-0.5 rounded-xl bg-v2-background-bg-layer-01 p-0.5">
             <button
               type="button"
@@ -236,6 +239,9 @@ export function IdeWorkspace(props: {
             </For>
           </div>
         </Show>
+        </div>
+
+        <SidebarAdCompartment compact opened={() => true} />
 
         <ResizeHandle
           direction="horizontal"
@@ -269,7 +275,7 @@ export function IdeWorkspace(props: {
                     const isDirty = () => Boolean(dirtyPaths()[filepath()])
                     return (
                       <div
-                        class="group inline-flex h-7.5 items-center gap-1.5 rounded-xl px-2.5 text-12-regular transition-all duration-150"
+                        class="group inline-flex h-7.5 items-center gap-1.5 rounded-xl px-2.5 text-12-regular transition-[transform,background-color,box-shadow,color] duration-200 ease-[cubic-bezier(0.34,1.38,0.64,1)] active:scale-[0.97]"
                         classList={{
                           "bg-v2-background-bg-layer-01 text-text-strong shadow-[var(--v2-elevation-elements)]": isActive(),
                           "text-text-weak hover:text-text-base hover:bg-v2-background-bg-layer-01/60": !isActive(),
@@ -392,9 +398,13 @@ export function IdeWorkspace(props: {
               }
             >
               {(currentTab) => (
-                <Tabs value={currentTab()} class="h-full flex flex-col min-h-0">
-                  <IdeFileEditor tab={currentTab()} mode={editorMode()} onDirtyChange={setPathDirty} />
-                </Tabs>
+                <Show when={currentTab()} keyed>
+                  {(tabKeyId) => (
+                    <Tabs value={tabKeyId} class="sutradhar-ide-file-enter h-full flex flex-col min-h-0">
+                      <IdeFileEditor tab={tabKeyId} mode={editorMode()} onDirtyChange={setPathDirty} />
+                    </Tabs>
+                  )}
+                </Show>
               )}
             </Show>
           </div>

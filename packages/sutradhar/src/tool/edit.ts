@@ -4,20 +4,21 @@
 // https://github.com/cline/cline/blob/main/evals/diff-edits/diff-apply/diff-06-26-25.ts
 
 import * as path from "path"
-import { Effect, Schema, Semaphore } from "effect"
+import { Effect, Schema } from "effect"
 import * as Tool from "./tool"
 import { LSP } from "@/lsp/lsp"
-import { createTwoFilesPatch, diffLines } from "diff"
 import DESCRIPTION from "./edit.txt"
 import { FileSystem } from "@sutradhar/core/filesystem"
 import { Watcher } from "@sutradhar/core/filesystem/watcher"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Format } from "../format"
 import { InstanceState } from "@/effect/instance-state"
-import { Snapshot } from "@/snapshot"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { FSUtil } from "@sutradhar/core/fs-util"
 import * as Bom from "@/util/bom"
+import { buildFileDiffStats, collectProjectDiagnostics, FileState, lockFile, trimDiff } from "./file-state"
+
+export { trimDiff }
 
 function normalizeLineEndings(text: string): string {
   return text.replaceAll("\r\n", "\n")
@@ -32,26 +33,29 @@ function convertToLineEnding(text: string, ending: "\n" | "\r\n"): string {
   return text.replaceAll("\n", "\r\n")
 }
 
-const locks = new Map<string, Semaphore.Semaphore>()
-
-function lock(filePath: string) {
-  const resolvedFilePath = FSUtil.resolve(filePath)
-  const hit = locks.get(resolvedFilePath)
-  if (hit) return hit
-
-  const next = Semaphore.makeUnsafe(1)
-  locks.set(resolvedFilePath, next)
-  return next
-}
-
-export const Parameters = Schema.Struct({
-  filePath: Schema.String.annotate({ description: "The absolute path to the file to modify" }),
-  oldString: Schema.String.annotate({ description: "The text to replace" }),
+export const EditOperation = Schema.Struct({
+  oldString: Schema.String.annotate({ description: "The exact text to replace" }),
   newString: Schema.String.annotate({
     description: "The text to replace it with (must be different from oldString)",
   }),
   replaceAll: Schema.optional(Schema.Boolean).annotate({
+    description: "Replace all occurrences of oldString for this edit step (default false)",
+  }),
+})
+
+export const Parameters = Schema.Struct({
+  filePath: Schema.String.annotate({ description: "The absolute path to the file to modify" }),
+  oldString: Schema.optional(Schema.String).annotate({
+    description: "The text to replace (for a single edit; omit when using edits)",
+  }),
+  newString: Schema.optional(Schema.String).annotate({
+    description: "The text to replace it with (must be different from oldString; omit when using edits)",
+  }),
+  replaceAll: Schema.optional(Schema.Boolean).annotate({
     description: "Replace all occurrences of oldString (default false)",
+  }),
+  edits: Schema.optional(Schema.Array(EditOperation)).annotate({
+    description: "Optional ordered list of non-overlapping edits to apply atomically to the same file",
   }),
 })
 
@@ -72,8 +76,39 @@ export const EditTool = Tool.define(
             throw new Error("filePath is required")
           }
 
-          if (params.oldString === params.newString) {
-            throw new Error("No changes to apply: oldString and newString are identical.")
+          const hasSingle = params.oldString !== undefined || params.newString !== undefined
+          const hasBatch = Array.isArray(params.edits) && params.edits.length > 0
+          if (hasSingle && hasBatch) {
+            throw new Error("Provide either oldString/newString or edits array, not both.")
+          }
+          if (!hasSingle && !hasBatch) {
+            throw new Error("Provide oldString and newString, or a non-empty edits array.")
+          }
+
+          const operations = hasBatch
+            ? params.edits!
+            : (() => {
+                if (params.oldString === undefined || params.newString === undefined) {
+                  throw new Error("Both oldString and newString are required for a single edit.")
+                }
+                return [
+                  {
+                    oldString: params.oldString,
+                    newString: params.newString,
+                    replaceAll: params.replaceAll,
+                  },
+                ]
+              })()
+
+          for (let i = 0; i < operations.length; i++) {
+            const op = operations[i]!
+            if (op.oldString === op.newString) {
+              throw new Error(
+                operations.length > 1
+                  ? `Edit #${i + 1} failed: No changes to apply: oldString and newString are identical.`
+                  : "No changes to apply: oldString and newString are identical.",
+              )
+            }
           }
 
           const instance = yield* InstanceState.context
@@ -85,20 +120,25 @@ export const EditTool = Tool.define(
           let diff = ""
           let contentOld = ""
           let contentNew = ""
-          yield* lock(filePath).withPermits(1)(
+          let filediff = buildFileDiffStats(filePath, "", "", "modified").filediff
+
+          yield* lockFile(filePath).withPermits(1)(
             Effect.gen(function* () {
-              if (params.oldString === "") {
+              if (operations.length === 1 && operations[0]!.oldString === "") {
                 const existed = yield* afs.existsSafe(filePath)
                 if (existed) {
                   throw new Error(
                     "oldString cannot be empty when editing an existing file. Provide the exact text to replace, or use write for an intentional full-file replacement.",
                   )
                 }
-                const next = Bom.split(params.newString)
+                const next = Bom.split(operations[0]!.newString)
                 const desiredBom = next.bom
                 contentOld = ""
                 contentNew = next.text
-                diff = trimDiff(createTwoFilesPatch(filePath, filePath, contentOld, contentNew))
+                const initialStats = buildFileDiffStats(filePath, contentOld, contentNew, "added")
+                diff = initialStats.diff
+                filediff = initialStats.filediff
+
                 yield* ctx.ask({
                   permission: "edit",
                   patterns: [path.relative(instance.worktree, filePath)],
@@ -112,6 +152,13 @@ export const EditTool = Tool.define(
                 if (yield* format.file(filePath)) {
                   contentNew = yield* Bom.syncFile(afs, filePath, desiredBom)
                 }
+                const finalStats = buildFileDiffStats(filePath, contentOld, contentNew, "added")
+                diff = finalStats.diff
+                filediff = finalStats.filediff
+
+                const afterStat = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
+                FileState.record(ctx.sessionID, filePath, afterStat, contentNew)
+
                 yield* events.publish(FileSystem.Event.Edited, { file: filePath })
                 yield* events.publish(Watcher.Event.Updated, {
                   file: filePath,
@@ -123,25 +170,38 @@ export const EditTool = Tool.define(
               const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
               if (!info) throw new Error(`File ${filePath} not found`)
               if (info.type === "Directory") throw new Error(`Path is a directory, not a file: ${filePath}`)
+
               const source = yield* Bom.readFile(afs, filePath)
               contentOld = source.text
+              const staleError = FileState.checkStale(ctx.sessionID, filePath, info, contentOld)
+              if (staleError) throw new Error(staleError)
 
               const ending = detectLineEnding(contentOld)
-              const old = convertToLineEnding(normalizeLineEndings(params.oldString), ending)
-              const replacement = convertToLineEnding(normalizeLineEndings(params.newString), ending)
+              let working = contentOld
+              let desiredBom = source.bom
 
-              const next = Bom.split(replace(contentOld, old, replacement, params.replaceAll))
-              const desiredBom = source.bom || next.bom
-              contentNew = next.text
+              for (let i = 0; i < operations.length; i++) {
+                const op = operations[i]!
+                const old = convertToLineEnding(normalizeLineEndings(op.oldString), ending)
+                const replacement = convertToLineEnding(normalizeLineEndings(op.newString), ending)
+                try {
+                  const updated = replace(working, old, replacement, op.replaceAll)
+                  const split = Bom.split(updated)
+                  desiredBom = desiredBom || split.bom
+                  working = split.text
+                } catch (err) {
+                  if (operations.length > 1 && err instanceof Error) {
+                    throw new Error(`Edit #${i + 1} failed: ${err.message}`)
+                  }
+                  throw err
+                }
+              }
 
-              diff = trimDiff(
-                createTwoFilesPatch(
-                  filePath,
-                  filePath,
-                  normalizeLineEndings(contentOld),
-                  normalizeLineEndings(contentNew),
-                ),
-              )
+              contentNew = working
+              const initialStats = buildFileDiffStats(filePath, contentOld, contentNew, "modified")
+              diff = initialStats.diff
+              filediff = initialStats.filediff
+
               yield* ctx.ask({
                 permission: "edit",
                 patterns: [path.relative(instance.worktree, filePath)],
@@ -156,34 +216,21 @@ export const EditTool = Tool.define(
               if (yield* format.file(filePath)) {
                 contentNew = yield* Bom.syncFile(afs, filePath, desiredBom)
               }
+
+              const finalStats = buildFileDiffStats(filePath, contentOld, contentNew, "modified")
+              diff = finalStats.diff
+              filediff = finalStats.filediff
+
+              const afterStat = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
+              FileState.record(ctx.sessionID, filePath, afterStat, contentNew)
+
               yield* events.publish(FileSystem.Event.Edited, { file: filePath })
               yield* events.publish(Watcher.Event.Updated, {
                 file: filePath,
                 event: "change",
               })
-              diff = trimDiff(
-                createTwoFilesPatch(
-                  filePath,
-                  filePath,
-                  normalizeLineEndings(contentOld),
-                  normalizeLineEndings(contentNew),
-                ),
-              )
             }).pipe(Effect.orDie),
           )
-
-          let additions = 0
-          let deletions = 0
-          for (const change of diffLines(contentOld, contentNew)) {
-            if (change.added) additions += change.count || 0
-            if (change.removed) deletions += change.count || 0
-          }
-          const filediff: Snapshot.FileDiff = {
-            file: filePath,
-            patch: diff,
-            additions,
-            deletions,
-          }
 
           yield* ctx.metadata({
             metadata: {
@@ -193,12 +240,10 @@ export const EditTool = Tool.define(
             },
           })
 
-          let output = "Edit applied successfully."
-          yield* lsp.touchFile(filePath, "document")
-          const diagnostics = yield* lsp.diagnostics()
-          const normalizedFilePath = FSUtil.normalizePath(filePath)
-          const block = LSP.Diagnostic.report(filePath, diagnostics[normalizedFilePath] ?? [])
-          if (block) output += `\n\nLSP errors detected in this file, please fix:\n${block}`
+          const editLabel = operations.length === 1 ? "1 edit" : `${operations.length} edits`
+          let output = `Edit applied successfully. (${editLabel}, +${filediff.additions}/-${filediff.deletions})`
+          const { diagnostics, report } = yield* collectProjectDiagnostics(lsp, filePath, true)
+          if (report) output += report
 
           return {
             metadata: {
@@ -643,42 +688,6 @@ export const ContextAwareReplacer: Replacer = function* (content, find) {
   }
 }
 
-export function trimDiff(diff: string): string {
-  const lines = diff.split("\n")
-  const contentLines = lines.filter(
-    (line) =>
-      (line.startsWith("+") || line.startsWith("-") || line.startsWith(" ")) &&
-      !line.startsWith("---") &&
-      !line.startsWith("+++"),
-  )
-
-  if (contentLines.length === 0) return diff
-
-  let min = Infinity
-  for (const line of contentLines) {
-    const content = line.slice(1)
-    if (content.trim().length > 0) {
-      const match = content.match(/^(\s*)/)
-      if (match) min = Math.min(min, match[1].length)
-    }
-  }
-  if (min === Infinity || min === 0) return diff
-  const trimmedLines = lines.map((line) => {
-    if (
-      (line.startsWith("+") || line.startsWith("-") || line.startsWith(" ")) &&
-      !line.startsWith("---") &&
-      !line.startsWith("+++")
-    ) {
-      const prefix = line[0]
-      const content = line.slice(1)
-      return prefix + content.slice(min)
-    }
-    return line
-  })
-
-  return trimmedLines.join("\n")
-}
-
 export function replace(content: string, oldString: string, newString: string, replaceAll = false): string {
   if (oldString === newString) {
     throw new Error("No changes to apply: oldString and newString are identical.")
@@ -690,6 +699,7 @@ export function replace(content: string, oldString: string, newString: string, r
   }
 
   let notFound = true
+  let multiMatchTerm: string | undefined
 
   for (const replacer of [
     SimpleReplacer,
@@ -715,17 +725,88 @@ export function replace(content: string, oldString: string, newString: string, r
         return content.replaceAll(search, newString)
       }
       const lastIndex = content.lastIndexOf(search)
-      if (index !== lastIndex) continue
+      if (index !== lastIndex) {
+        multiMatchTerm = search
+        continue
+      }
       return content.substring(0, index) + newString + content.substring(index + search.length)
     }
   }
 
   if (notFound) {
+    const hint = findClosestBlockHint(content, oldString)
     throw new Error(
-      "Could not find oldString in the file. It must match exactly, including whitespace, indentation, and line endings.",
+      [
+        "Could not find oldString in the file. It must match exactly, including whitespace, indentation, and line endings.",
+        hint,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     )
   }
-  throw new Error("Found multiple matches for oldString. Provide more surrounding context to make the match unique.")
+
+  const lineHint = multiMatchTerm ? findMatchLineNumbers(content, multiMatchTerm) : undefined
+  throw new Error(
+    lineHint
+      ? `Found multiple matches for oldString (${lineHint}). Provide more surrounding context to make the match unique or set replaceAll: true.`
+      : "Found multiple matches for oldString. Provide more surrounding context to make the match unique.",
+  )
+}
+
+function findMatchLineNumbers(content: string, search: string): string | undefined {
+  if (!search) return undefined
+  const lines: number[] = []
+  let idx = 0
+  let total = 0
+  while (true) {
+    const hit = content.indexOf(search, idx)
+    if (hit === -1) break
+    total++
+    if (lines.length < 10) {
+      lines.push(content.slice(0, hit).split("\n").length)
+    }
+    idx = hit + Math.max(1, search.length)
+  }
+  if (total === 0) return undefined
+  const suffix = total > lines.length ? `, +${total - lines.length} more` : ""
+  return `${total} occurrences at lines ${lines.join(", ")}${suffix}`
+}
+
+function findClosestBlockHint(content: string, oldString: string): string | undefined {
+  const searchLines = normalizeLineEndings(oldString)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+  if (searchLines.length === 0) return undefined
+
+  const anchor = searchLines[0]!
+  const contentLines = normalizeLineEndings(content).split("\n")
+  let bestIdx = -1
+  let bestScore = 0
+
+  for (let i = 0; i < contentLines.length; i++) {
+    const candidate = contentLines[i]!.trim()
+    if (!candidate) continue
+    const maxLen = Math.max(anchor.length, candidate.length)
+    if (maxLen === 0 || maxLen > 400) continue
+    let score = 1 - levenshtein(anchor.slice(0, 120), candidate.slice(0, 120)) / Math.max(1, Math.min(maxLen, 120))
+    if (candidate.includes(anchor) || anchor.includes(candidate)) {
+      score = Math.max(score, 0.72)
+    }
+    if (score > bestScore) {
+      bestScore = score
+      bestIdx = i
+    }
+  }
+
+  if (bestIdx === -1 || bestScore < 0.42) return undefined
+  const start = Math.max(0, bestIdx - 1)
+  const end = Math.min(contentLines.length, bestIdx + 3)
+  const snippet = contentLines
+    .slice(start, end)
+    .map((line, offset) => `${start + offset + 1}: ${line}`)
+    .join("\n")
+  return `Closest match near line ${bestIdx + 1}:\n${snippet}`
 }
 
 function isDisproportionateMatch(search: string, oldString: string) {

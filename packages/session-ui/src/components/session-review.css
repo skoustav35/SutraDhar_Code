@@ -145,8 +145,6 @@
     cursor: pointer;
     border-radius: 4px;
     opacity: 0;
-    will-change: opacity;
-    transform: translateZ(0);
     transition: opacity 0.15s ease;
 
     &:hover {

@@ -7,8 +7,9 @@ import { Flag } from "./flag/flag"
 import { Flock } from "./util/flock"
 import { Hash } from "./util/hash"
 import { FSUtil } from "./fs-util"
-import { InstallationChannel, InstallationVersion } from "./installation/version"
 import { EventV2 } from "./event"
+import { appUpdateRequiredMessage, getAppUpdateRequired } from "./update-gate"
+import { InstallationChannel, InstallationVersion } from "./installation/version"
 import { makeGlobalNode } from "./effect/app-node"
 import { httpClient } from "./effect/app-node-platform"
 
@@ -198,6 +199,10 @@ const layer = Layer.effect(
     })
 
     const fetchApi = Effect.fn("ModelsDev.fetchApi")(function* () {
+      const updateGate = getAppUpdateRequired()
+      if (updateGate.required) {
+        return yield* Effect.fail(new Error(appUpdateRequiredMessage(updateGate.version)))
+      }
       return yield* HttpClientRequest.get(`${source}/api.json`).pipe(
         HttpClientRequest.setHeader("User-Agent", USER_AGENT),
         http.execute,

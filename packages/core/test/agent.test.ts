@@ -158,4 +158,44 @@ describe("AgentV2", () => {
       expect(desktop?.permissions.some((rule) => rule.action === "desktop_*" && rule.effect === "ask")).toBe(true)
     }),
   )
+
+  it.effect("allows fundamental read and edit tools across built-in and professional agents", () =>
+    Effect.gen(function* () {
+      const agent = yield* AgentV2.Service
+      yield* AgentPlugin.Plugin.effect(
+        host({
+          agent: agentHost(agent),
+        }),
+      ).pipe(
+        Effect.provideService(
+          Location.Service,
+          Location.Service.of(location({ directory: AbsolutePath.make("/project") })),
+        ),
+      )
+
+      const agents = yield* agent.all()
+      for (const id of [
+        "build",
+        "general",
+        "code",
+        "debug",
+        "verify",
+        "review",
+        "security",
+        "test",
+        "release",
+        "docs",
+        "computer",
+        "browser",
+        "desktop",
+      ]) {
+        const item = agents.find((entry) => String(entry.id) === id)
+        expect(item).toBeDefined()
+        const lastRead = item!.permissions.findLast((rule) => rule.action === "read" && rule.resource === "*")
+        const lastEdit = item!.permissions.findLast((rule) => rule.action === "edit" || rule.action === "*")
+        expect(lastRead?.effect ?? "allow").toBe("allow")
+        expect(lastEdit?.effect).toBe("allow")
+      }
+    }),
+  )
 })

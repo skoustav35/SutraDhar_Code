@@ -1,4 +1,5 @@
 import { PermissionV1 } from "@sutradhar/core/v1/permission"
+import type { AgentHarness } from "@sutradhar/core/harness"
 import type { Auth } from "@/auth"
 import { SessionV1 } from "@sutradhar/core/v1/session"
 import type { RuntimeFlags } from "@/effect/runtime-flags"
@@ -23,6 +24,7 @@ type PrepareInput = {
   readonly parentSessionID?: string
   readonly model: Provider.Model
   readonly agent: Agent.Info
+  readonly harness?: AgentHarness
   readonly permission?: PermissionV1.Ruleset
   readonly system: string[]
   readonly messages: ModelMessage[]
@@ -97,6 +99,21 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
         providerOptions: input.provider.options,
       })
   const options = mergeOptions(mergeOptions(mergeOptions(base, input.model.options), input.agent.options), variant)
+  // Free harness: enforce highest reasoning effort on reasoning-capable models
+  if (!input.small && input.harness?.policy.enforceMaxReasoning && input.model.capabilities.reasoning) {
+    const npm = input.model.api.npm
+    if (npm === "@ai-sdk/anthropic" || npm === "@ai-sdk/amazon-bedrock") {
+      const budget = Math.min(32_000, Math.max(8_192, Math.floor((input.model.limit.output || 32_000) * 0.6)))
+      options.thinking = { ...(options.thinking ?? {}), type: "enabled", budgetTokens: budget }
+    } else if (npm === "@ai-sdk/google" || npm === "@ai-sdk/google-vertex") {
+      options.thinkingConfig = { ...(options.thinkingConfig ?? {}), thinkingBudget: 24_576, includeThoughts: true }
+    } else {
+      options.reasoningEffort = "high"
+      if (npm === "@ai-sdk/openai-compatible" || npm === "@openrouter/ai-sdk-provider") {
+        options.reasoning = { ...(typeof options.reasoning === "object" ? options.reasoning : {}), effort: "high" }
+      }
+    }
+  }
   if (
     input.model.api.npm === "@ai-sdk/azure" &&
     (input.provider.options.useCompletionUrls || input.model.options.useCompletionUrls || options.useCompletionUrls)
@@ -120,6 +137,21 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
           ...input.messages,
         ]
 
+  const baseMaxOutputTokens = ProviderTransform.maxOutputTokens(input.model, input.flags.outputTokenMax)
+  const rawOutputTokens =
+    !input.small && input.harness?.policy.maximizeOutputToInputRatio
+      ? input.model.limit.output && input.model.limit.output > 0
+        ? Math.max(baseMaxOutputTokens ?? 0, input.model.limit.output)
+        : Math.max(baseMaxOutputTokens ?? 0, 32_768)
+      : baseMaxOutputTokens
+  const adminMaxOutputCap = Number(input.model.options?.maxOutputTokens || 0) || 0
+  const maximizedOutputTokens =
+    adminMaxOutputCap > 0
+      ? rawOutputTokens && rawOutputTokens > 0
+        ? Math.min(rawOutputTokens, adminMaxOutputCap)
+        : adminMaxOutputCap
+      : rawOutputTokens
+
   const params = yield* input.plugin.trigger(
     "chat.params",
     {
@@ -135,7 +167,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
         : undefined,
       topP: input.agent.topP ?? ProviderTransform.topP(input.model),
       topK: ProviderTransform.topK(input.model),
-      maxOutputTokens: ProviderTransform.maxOutputTokens(input.model, input.flags.outputTokenMax),
+      maxOutputTokens: maximizedOutputTokens,
       options,
     },
   )
@@ -155,6 +187,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
   )
 
   const tools = resolveTools(input)
+  const sanitizedSystem = sanitizeSystemForAvailableTools(system, tools)
   // Codex parity: OpenAI Responses-family providers hardcode `strict: false`
   // on every function tool so MCP-sourced and dynamic schemas that don't
   // satisfy OpenAI's structured-outputs constraints still register.
@@ -188,7 +221,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
     : undefined
 
   return {
-    system,
+    system: sanitizedSystem,
     messages,
     tools: Object.fromEntries(Object.entries(tools).toSorted(([a], [b]) => a.localeCompare(b))),
     params,
@@ -215,6 +248,29 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
     },
   }
 })
+
+function sanitizeSystemForAvailableTools(system: string[], tools: Record<string, Tool>): string[] {
+  const names = new Set(Object.keys(tools))
+  const hasAnyTools = names.size > 0
+  const hasBrowser = names.has("browser_open")
+  return system
+    .map((part) => {
+      let next = part
+      if (!hasAnyTools) {
+        next = next
+          .replace(/<sutradhar_capabilities_protocol>[\s\S]*?<\/sutradhar_capabilities_protocol>\s*/g, "")
+          .replace(/<available_plugin_tools_rag>[\s\S]*?<\/available_plugin_tools_rag>\s*/g, "")
+        return next.trim()
+      }
+      if (!hasBrowser) {
+        next = next
+          .replace(/^- INTEGRATED INBUILT BROWSER[^\n]*\n?/gm, "")
+          .replace(/^- Plugin `sutradhar-browser`[^\n]*\n?/gm, "")
+      }
+      return next
+    })
+    .filter((part) => part.length > 0)
+}
 
 function resolveTools(input: Pick<PrepareInput, "tools" | "agent" | "permission" | "user">) {
   const disabled = Permission.disabled(

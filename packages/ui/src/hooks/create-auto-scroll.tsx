@@ -14,7 +14,15 @@ export function createAutoScroll(options: AutoScrollOptions) {
   let settling = false
   let settleTimer: ReturnType<typeof setTimeout> | undefined
   let autoTimer: ReturnType<typeof setTimeout> | undefined
+  let glideRaf: number | undefined
   let auto: { top: number; time: number } | undefined
+
+  const cancelGlide = () => {
+    if (glideRaf !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(glideRaf)
+    }
+    glideRaf = undefined
+  }
 
   const threshold = () => options.bottomThreshold ?? 10
 
@@ -52,6 +60,7 @@ export function createAutoScroll(options: AutoScrollOptions) {
   }
 
   const isAuto = (el: HTMLElement) => {
+    if (glideRaf !== undefined) return true
     const a = auto
     if (!a) return false
 
@@ -63,15 +72,50 @@ export function createAutoScroll(options: AutoScrollOptions) {
     return Math.abs(el.scrollTop - a.top) < 2
   }
 
+  const startSmoothGlide = (el: HTMLElement) => {
+    if (typeof requestAnimationFrame !== "function") {
+      markAuto(el)
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    if (glideRaf !== undefined) return
+
+    const step = () => {
+      glideRaf = undefined
+      const current = store.scrollRef
+      if (!current || store.userScrolled) return
+      const target = Math.max(0, current.scrollHeight - current.clientHeight)
+      const remaining = target - current.scrollTop
+      if (remaining <= 0.75) {
+        markAuto(current)
+        current.scrollTop = target
+        return
+      }
+      // Silky exponential ease-out glide: buttery smooth for slow streaming without falling behind
+      const delta = remaining > 640 ? remaining * 0.38 : Math.max(1.15, remaining * 0.18)
+      const nextTop = Math.min(target, current.scrollTop + delta)
+      auto = { top: nextTop, time: Date.now() }
+      current.scrollTop = nextTop
+      if (target - nextTop > 0.75) {
+        glideRaf = requestAnimationFrame(step)
+      } else {
+        markAuto(current)
+      }
+    }
+
+    glideRaf = requestAnimationFrame(step)
+  }
+
   const scrollToBottomNow = (behavior: ScrollBehavior) => {
     const el = store.scrollRef
     if (!el) return
-    markAuto(el)
     if (behavior === "smooth") {
-      el.scrollTo({ top: el.scrollHeight, behavior })
+      startSmoothGlide(el)
       return
     }
 
+    cancelGlide()
+    markAuto(el)
     // `scrollTop` assignment bypasses any CSS `scroll-behavior: smooth`.
     el.scrollTop = el.scrollHeight
   }
@@ -92,12 +136,17 @@ export function createAutoScroll(options: AutoScrollOptions) {
       return
     }
 
-    // For auto-following content we prefer immediate updates to avoid
-    // visible "catch up" animations while content is still settling.
+    // Use continuous silky rAF glide while streaming so text flows smoothly without jank
+    if (!force && distance <= 720) {
+      startSmoothGlide(el)
+      return
+    }
+
     scrollToBottomNow("auto")
   }
 
   const stop = () => {
+    cancelGlide()
     const el = store.scrollRef
     if (!el) return
     if (!canScroll(el)) {
@@ -216,6 +265,7 @@ export function createAutoScroll(options: AutoScrollOptions) {
   createEventListener(() => store.scrollRef, "wheel", handleWheel, { passive: true })
 
   onCleanup(() => {
+    cancelGlide()
     if (settleTimer) clearTimeout(settleTimer)
     if (autoTimer) clearTimeout(autoTimer)
   })

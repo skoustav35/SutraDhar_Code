@@ -1,0 +1,479 @@
+[data-component="sutradhar-welcome-screen"] {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  background:
+    radial-gradient(1080px 640px at 14% 12%, rgba(224, 242, 254, 0.88), transparent 62%),
+    radial-gradient(940px 580px at 86% 18%, rgba(254, 243, 199, 0.56), transparent 56%),
+    radial-gradient(1040px 620px at 50% 92%, rgba(219, 234, 254, 0.78), transparent 64%),
+    linear-gradient(160deg, #fcfdff 0%, #f3f7fe 48%, #f8f6f0 100%);
+  color: #0f294a;
+  user-select: none;
+  animation: sws-enter 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+[data-component="sutradhar-welcome-screen"][data-exiting="true"] {
+  animation: sws-exit 480ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes sws-enter {
+  from {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes sws-exit {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+/* Subtle sketchbook paper drafting-dot texture */
+.sws-paper-grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.32;
+  background-image: radial-gradient(rgba(30, 64, 175, 0.14) 0.85px, transparent 0.85px);
+  background-size: 26px 26px;
+}
+
+.sws-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 48%,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(248, 251, 255, 0.22) 56%,
+    rgba(226, 238, 253, 0.52) 100%
+  );
+}
+
+/* Hand-drawn folio corner frame that inks itself on launch */
+.sws-folio-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: rgba(30, 58, 138, 0.24);
+  z-index: 1;
+}
+
+.sws-folio-stroke {
+  stroke-dasharray: 460;
+  stroke-dashoffset: 460;
+  animation: sws-ink-draw 1.6s cubic-bezier(0.22, 1, 0.36, 1) 0.15s forwards;
+}
+
+@keyframes sws-ink-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.sws-topbar {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 30px 0;
+}
+
+.sws-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid rgba(30, 74, 122, 0.15);
+  box-shadow:
+    0 2px 8px rgba(15, 42, 74, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  color: #1e3a8a;
+}
+
+.sws-badge__dot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1d4ed8, #d97706);
+  box-shadow: 0 0 10px rgba(217, 119, 6, 0.55);
+}
+
+.sws-topbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sws-pause-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(30, 74, 122, 0.14);
+  background: rgba(255, 255, 255, 0.78);
+  color: #1e3a8a;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.sws-pause-btn:hover {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.34);
+}
+
+.sws-timer {
+  font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(15, 41, 74, 0.65);
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(30, 74, 122, 0.1);
+}
+
+.sws-skip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(29, 78, 216, 0.25);
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 62%, #0284c7 100%);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  box-shadow:
+    0 4px 14px -4px rgba(29, 78, 216, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.sws-skip-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+  box-shadow:
+    0 8px 22px -6px rgba(29, 78, 216, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.sws-skip-btn:active {
+  transform: translateY(0);
+}
+
+/* Upper crest keeps the central 3D Hand-Drawn Floating World crystal clear */
+.sws-crest-block {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-top: 4px;
+  pointer-events: none;
+}
+
+.sws-logo-halo {
+  display: grid;
+  place-items: center;
+  inline-size: 104px;
+  block-size: 104px;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(219, 234, 254, 0.38) 54%,
+    transparent 74%
+  );
+  box-shadow:
+    0 10px 32px -12px rgba(29, 78, 216, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+.sws-brand-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.sws-wordmark {
+  margin: 0;
+  font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  font-style: italic;
+  font-size: clamp(32px, 4.2vw, 46px);
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  line-height: 1.06;
+  background: linear-gradient(135deg, #0f294a 0%, #1d4ed8 58%, #0284c7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.sws-devanagari {
+  font-family: "Nirmala UI", "Noto Sans Devanagari", sans-serif;
+  font-size: clamp(14px, 1.9vw, 19px);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: rgba(180, 83, 9, 0.82);
+}
+
+.sws-quill-rule {
+  width: min(76vw, 290px);
+  height: 14px;
+  margin-top: 2px;
+}
+
+.sws-quill-rule__path {
+  stroke-dasharray: 340;
+  stroke-dashoffset: 340;
+  animation: sws-ink-draw 1.4s cubic-bezier(0.22, 1, 0.36, 1) 0.25s forwards;
+}
+
+/* Bottom narrative dock */
+.sws-story-dock {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 0 24px 18px;
+}
+
+.sws-stage-card {
+  width: min(100%, 740px);
+  padding: 18px 24px 16px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(30, 74, 122, 0.16);
+  box-shadow:
+    0 2px 8px rgba(15, 42, 74, 0.05),
+    0 24px 56px -18px rgba(15, 42, 74, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  text-align: center;
+}
+
+.sws-stage-kicker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 6px;
+}
+
+.sws-stage-num {
+  font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #1d4ed8;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.1), rgba(217, 119, 6, 0.1));
+  border: 1px solid rgba(37, 99, 235, 0.15);
+}
+
+.sws-act-copy {
+  animation: sws-act-reveal 440ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes sws-act-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sws-act-headline {
+  margin: 0;
+  font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  font-size: clamp(20px, 2.8vw, 27px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.24;
+  color: #0f294a;
+  text-wrap: balance;
+}
+
+.sws-act-message {
+  margin: 6px auto 14px;
+  max-width: 600px;
+  font-size: 13.5px;
+  line-height: 1.56;
+  color: rgba(15, 41, 74, 0.74);
+  text-wrap: balance;
+}
+
+.sws-progress-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(30, 74, 122, 0.1);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.sws-progress-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #1d4ed8 0%, #0ea5e9 52%, #d97706 100%);
+  will-change: transform;
+}
+
+.sws-stage-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sws-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: rgba(241, 246, 252, 0.72);
+  color: rgba(15, 41, 74, 0.56);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 200ms ease, color 200ms ease, border-color 200ms ease, transform 150ms ease;
+}
+
+.sws-stage-pill:hover {
+  color: #0f294a;
+  background: rgba(255, 255, 255, 0.92);
+  transform: translateY(-1px);
+}
+
+.sws-stage-pill__idx {
+  font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  opacity: 0.74;
+}
+
+.sws-stage-pill[data-done="true"] {
+  color: rgba(29, 78, 216, 0.82);
+  background: rgba(219, 234, 254, 0.52);
+}
+
+.sws-stage-pill[data-active="true"] {
+  color: #0f294a;
+  font-weight: 660;
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.3);
+  box-shadow: 0 3px 10px -3px rgba(37, 99, 235, 0.2);
+}
+
+.sws-footer {
+  text-align: center;
+  font-size: 11.5px;
+  color: rgba(15, 41, 74, 0.56);
+  letter-spacing: -0.005em;
+}
+
+@media (max-width: 700px) {
+  .sws-topbar {
+    padding: 14px 16px 0;
+  }
+
+  .sws-stage-pills {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+:is([data-theme="dark"], .dark) [data-component="sutradhar-welcome-screen"] {
+  background:
+    radial-gradient(1000px 600px at 15% 12%, rgba(30, 58, 138, 0.44), transparent 62%),
+    radial-gradient(900px 580px at 85% 18%, rgba(180, 83, 9, 0.22), transparent 56%),
+    linear-gradient(155deg, #0b1120 0%, #0f172a 55%, #0c1426 100%);
+  color: #f1f5f9;
+}
+
+:is([data-theme="dark"], .dark) .sws-vignette {
+  background: radial-gradient(circle at 50% 48%, rgba(15, 23, 42, 0.14), rgba(2, 6, 23, 0.62));
+}
+
+:is([data-theme="dark"], .dark) .sws-wordmark {
+  background: linear-gradient(135deg, #f8fafc 0%, #93c5fd 58%, #38bdf8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+:is([data-theme="dark"], .dark) .sws-devanagari {
+  color: rgba(251, 191, 36, 0.85);
+}
+
+:is([data-theme="dark"], .dark) .sws-stage-card {
+  background: rgba(15, 23, 42, 0.82);
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+:is([data-theme="dark"], .dark) .sws-act-headline,
+:is([data-theme="dark"], .dark) .sws-stage-pill[data-active="true"] {
+  color: #f8fafc;
+}
+
+:is([data-theme="dark"], .dark) .sws-stage-pill[data-active="true"] {
+  background: rgba(30, 41, 59, 0.96);
+}
+
+:is([data-theme="dark"], .dark) .sws-act-message,
+:is([data-theme="dark"], .dark) .sws-footer {
+  color: rgba(203, 213, 225, 0.78);
+}

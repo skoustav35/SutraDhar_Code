@@ -64,6 +64,11 @@ const SkillCard: Component<{
               <div class="flex flex-wrap items-center gap-2">
                 <span class="truncate text-[13.5px] font-semibold text-text-strong">{props.skill.name}</span>
                 <span class={slashClass}>/{props.skill.slash}</span>
+                <Show when={props.skill.kind === "plugin"}>
+                  <span class="rounded-full border border-[#c7d2fe] bg-[#eef2ff] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-[#4338ca]">
+                    Plugin
+                  </span>
+                </Show>
                 <Show when={props.builtin}>
                   <span class="settings-skills-builtin rounded-full bg-[#f0fdf4] px-2 py-0.5 text-[10px] font-semibold text-[#15803d] dark:bg-[#052e16]/70 dark:text-[#86efac]">
                     {language.t("settings.skills.builtin")}

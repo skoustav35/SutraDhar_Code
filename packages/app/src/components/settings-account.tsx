@@ -1,11 +1,18 @@
 import { createMemo, createSignal, For, Show, type Component } from "solid-js"
 import { useSutradharAuth } from "@/context/sutradhar-auth"
+import { useSutradharEntitlement } from "@/context/entitlement"
 import { useModels } from "@/context/models"
+import { usePlatform } from "@/context/platform"
+import { openAdExternal } from "@/services/adviverse/client"
 
 export const SettingsAccount: Component = () => {
   const auth = useSutradharAuth()
+  const entitlement = useSutradharEntitlement()
   const models = useModels()
+  const platform = usePlatform()
+  const [authMode, setAuthMode] = createSignal<"login" | "signup">("login")
   const [googleEmail, setGoogleEmail] = createSignal("")
+  const [password, setPassword] = createSignal("")
   const [googleName, setGoogleName] = createSignal("")
   const [submitting, setSubmitting] = createSignal(false)
 
@@ -20,9 +27,10 @@ export const SettingsAccount: Component = () => {
     if (submitting()) return
     setSubmitting(true)
     try {
-      const ok = await auth.signInWithGoogleEmail(googleEmail(), googleName())
+      const ok = await auth.signInWithEmailPassword(googleEmail(), password(), authMode(), googleName())
       if (ok) {
         setGoogleEmail("")
+        setPassword("")
         setGoogleName("")
       }
     } finally {
@@ -99,10 +107,32 @@ export const SettingsAccount: Component = () => {
                   onSubmit={handleDirectLogin}
                   class="space-y-2.5 rounded-2xl border border-[#bae6fd] bg-white/80 p-4 backdrop-blur-md"
                 >
-                  <div class="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0369a1]">
-                    Or Instant In-App Google Account Verification
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0369a1]">
+                      Or Sign In with Email &amp; Password
+                    </div>
+                    <div class="flex items-center gap-1 rounded-full bg-[#e0f2fe] p-0.5 text-[10px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setAuthMode("login")}
+                        class={`rounded-full px-2 py-0.5 transition ${
+                          authMode() === "login" ? "bg-[#0284c7] text-white" : "text-[#0369a1]"
+                        }`}
+                      >
+                        Sign In
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAuthMode("signup")}
+                        class={`rounded-full px-2 py-0.5 transition ${
+                          authMode() === "signup" ? "bg-[#0284c7] text-white" : "text-[#0369a1]"
+                        }`}
+                      >
+                        Sign Up
+                      </button>
+                    </div>
                   </div>
-                  <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Show when={authMode() === "signup"}>
                     <input
                       type="text"
                       value={googleName()}
@@ -110,6 +140,8 @@ export const SettingsAccount: Component = () => {
                       placeholder="Your Name (optional)"
                       class="w-full rounded-xl border border-[#bae6fd] bg-white px-3 py-2 text-xs text-[#0f172a] outline-none focus:border-[#0284c7]"
                     />
+                  </Show>
+                  <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <input
                       type="email"
                       required
@@ -118,13 +150,28 @@ export const SettingsAccount: Component = () => {
                       placeholder="your.name@gmail.com"
                       class="w-full rounded-xl border border-[#bae6fd] bg-white px-3 py-2 text-xs text-[#0f172a] outline-none focus:border-[#0284c7]"
                     />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={password()}
+                      onInput={(e) => setPassword(e.currentTarget.value)}
+                      placeholder="Password (min 6 chars)"
+                      class="w-full rounded-xl border border-[#bae6fd] bg-white px-3 py-2 text-xs text-[#0f172a] outline-none focus:border-[#0284c7]"
+                    />
                   </div>
                   <button
                     type="submit"
                     disabled={submitting()}
                     class="w-full rounded-xl bg-gradient-to-r from-[#0284c7] to-[#2563eb] px-3 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:brightness-105"
                   >
-                    {submitting() ? "Connecting Account…" : "Connect Google Account Instantly →"}
+                    {submitting()
+                      ? authMode() === "signup"
+                        ? "Creating Account…"
+                        : "Signing In…"
+                      : authMode() === "signup"
+                        ? "Create Account →"
+                        : "Sign In with Email & Password →"}
                   </button>
                 </form>
               </div>
@@ -273,7 +320,84 @@ export const SettingsAccount: Component = () => {
           </div>
         </div>
 
-        {/* Section 4: Curated Free Models Access Status */}
+        {/* Section 4: Plan Tier, Ad-Free Upgrade & Adviverse Privacy */}
+        <div class="rounded-[22px] border border-[#bae6fd] bg-white/85 p-5 sm:p-6 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-[15px] font-semibold text-[#0f172a]">
+                Subscription Tier &amp; Ad-Supported Free Access
+              </h3>
+              <p class="mt-0.5 text-xs text-[#64748b]">
+                {entitlement.isPro()
+                  ? "Your Pro / Enterprise plan unlocks 100% ad-free execution and Pro-tier harness models."
+                  : "Free-tier models are funded via lightweight, disclosed Adviverse developer ads. Pro subscribers see zero ads."}
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span
+                class={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                  entitlement.isPro()
+                    ? "border-amber-300 bg-amber-50 text-amber-800"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                }`}
+              >
+                {entitlement.isPro()
+                  ? `${entitlement.state().plan.toUpperCase()} · 100% Ad-Free`
+                  : "Free Tier · Ad-Supported"}
+              </span>
+              <button
+                type="button"
+                disabled={entitlement.loading()}
+                onClick={() => void entitlement.refresh({ force: true })}
+                class="rounded-xl border border-[#7dd3fc] bg-white px-3 py-1.5 text-xs font-semibold text-[#0369a1] transition hover:bg-[#f0f9ff] disabled:opacity-50"
+              >
+                {entitlement.loading() ? "Checking…" : "Refresh Plan ↺"}
+              </button>
+              <Show when={!entitlement.isPro()}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openAdExternal(
+                      entitlement.state().upgradeUrl,
+                      platform.openExternalDirect ?? platform.openExternal,
+                    )
+                  }
+                  class="rounded-xl bg-gradient-to-r from-[#d97706] to-[#f59e0b] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:brightness-105"
+                >
+                  Upgrade to Pro (Ad-Free) ↗
+                </button>
+              </Show>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e0f2fe] bg-[#f8fbff] px-4 py-3">
+            <div class="max-w-lg">
+              <div class="text-xs font-semibold text-[#0f172a]">
+                On-Device Contextual Topic Matching (Zero Raw Chat/Code Sent)
+              </div>
+              <p class="mt-0.5 text-[11px] text-[#64748b]">
+                Extracts only safe general topic words locally after stripping code blocks, paths, URLs, emails, and API tokens. Turn off for non-topic generic slots.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={entitlement.topicMatchingEnabled()}
+              onClick={() => entitlement.setTopicMatchingEnabled(!entitlement.topicMatchingEnabled())}
+              class={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                entitlement.topicMatchingEnabled() ? "bg-[#0284c7]" : "bg-slate-300"
+              }`}
+            >
+              <span
+                class={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                  entitlement.topicMatchingEnabled() ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* Section 5: Curated Free Models Access Status */}
         <div class="rounded-[22px] border border-[#bae6fd] bg-white/85 p-5 sm:p-6 shadow-sm space-y-3.5">
           <div class="flex items-center justify-between">
             <div>

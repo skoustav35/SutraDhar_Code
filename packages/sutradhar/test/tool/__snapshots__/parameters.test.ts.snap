@@ -47,16 +47,41 @@ exports[`tool parameters JSON Schema (wire shape) edit 1`] = `
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "edits": {
+      "description": "Optional ordered list of non-overlapping edits to apply atomically to the same file",
+      "items": {
+        "properties": {
+          "newString": {
+            "description": "The text to replace it with (must be different from oldString)",
+            "type": "string",
+          },
+          "oldString": {
+            "description": "The exact text to replace",
+            "type": "string",
+          },
+          "replaceAll": {
+            "description": "Replace all occurrences of oldString for this edit step (default false)",
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "oldString",
+          "newString",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
     "filePath": {
       "description": "The absolute path to the file to modify",
       "type": "string",
     },
     "newString": {
-      "description": "The text to replace it with (must be different from oldString)",
+      "description": "The text to replace it with (must be different from oldString; omit when using edits)",
       "type": "string",
     },
     "oldString": {
-      "description": "The text to replace",
+      "description": "The text to replace (for a single edit; omit when using edits)",
       "type": "string",
     },
     "replaceAll": {
@@ -66,8 +91,6 @@ exports[`tool parameters JSON Schema (wire shape) edit 1`] = `
   },
   "required": [
     "filePath",
-    "oldString",
-    "newString",
   ],
   "type": "object",
 }
@@ -257,6 +280,12 @@ exports[`tool parameters JSON Schema (wire shape) read 1`] = `
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "endLine": {
+      "description": "Optional 1-indexed inclusive end line to read up to (cannot be combined with tail)",
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer",
+    },
     "filePath": {
       "description": "The absolute path to the file or directory to read",
       "type": "string",
@@ -269,6 +298,12 @@ exports[`tool parameters JSON Schema (wire shape) read 1`] = `
     },
     "offset": {
       "description": "The line number to start reading from (1-indexed)",
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer",
+    },
+    "tail": {
+      "description": "Optional number of lines to read from the end of the file (cannot be combined with offset or endLine)",
       "maximum": 9007199254740991,
       "minimum": 0,
       "type": "integer",

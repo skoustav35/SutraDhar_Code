@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js"
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createMediaQuery } from "@solid-primitives/media"
 import { DragDropProvider as DndKitProvider, PointerSensor } from "@dnd-kit/solid"
@@ -40,6 +40,7 @@ import { SessionContextTab, SortableTab, SortableTabV2, FileVisual } from "@/com
 import { OpenInAppV2 } from "@/components/session/open-in-app-v2"
 import { useCommand } from "@/context/command"
 import { useFile, type SelectedLineRange } from "@/context/file"
+import { useInbuiltBrowser } from "@/context/inbuilt-browser"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useSDK } from "@/context/sdk"
@@ -86,6 +87,7 @@ export function SessionSidePanel(props: {
   const layout = useLayout()
   const settings = useSettings()
   const file = useFile()
+  const inbuiltBrowser = useInbuiltBrowser()
   const language = useLanguage()
   const command = useCommand()
   const dialog = useDialog()
@@ -106,6 +108,16 @@ export function SessionSidePanel(props: {
       }),
   )
   const open = createMemo(() => reviewOpen() || fileOpen())
+  createEffect(
+    on(
+      () => open() && layout.appMode.isAgent(),
+      (rightPaneOpenInAgent) => {
+        if (rightPaneOpenInAgent) {
+          layout.sidebar.close()
+        }
+      },
+    ),
+  )
   const [contentPresent, setContentPresent] = createSignal(open())
   createEffect(() => {
     if (open()) {
@@ -320,7 +332,7 @@ export function SessionSidePanel(props: {
           "h-full shrink-0": !props.stacked,
           "h-full min-h-0": props.stacked,
           "pointer-events-none": !open(),
-          "transition-[width] duration-[300ms] ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width] motion-reduce:transition-none":
+          "transition-[width] duration-[300ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none":
             !props.size.active() && !props.reviewSnap,
           "rounded-[12px] shadow-[var(--v2-elevation-raised)] ring-1 ring-border-weaker-base/40 overflow-hidden": settings.general.newLayoutDesigns(),
           "flex-1": reviewOpen() || contentPresent(),
@@ -592,6 +604,29 @@ export function SessionSidePanel(props: {
                                   : language.t("session.tab.review")}
                               </Tabs.Trigger>
                             </Show>
+                            <button
+                              type="button"
+                              title={inbuiltBrowser.open() ? "Hide Inbuilt Browser (Ctrl+Shift+B)" : "Open Inbuilt Browser (Ctrl+Shift+B)"}
+                              onClick={() => inbuiltBrowser.toggle()}
+                              class="ml-1.5 inline-flex h-6.5 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold tracking-[-0.01em] transition-all duration-150 cursor-pointer"
+                              style={{
+                                background: inbuiltBrowser.open()
+                                  ? "linear-gradient(135deg, rgba(224,242,254,0.96), rgba(238,242,255,0.94))"
+                                  : "rgba(255,255,255,0.88)",
+                                "border-color": inbuiltBrowser.open()
+                                  ? "rgba(37,99,235,0.36)"
+                                  : "rgba(41,101,157,0.16)",
+                                color: inbuiltBrowser.open() ? "#1d4ed8" : "#355573",
+                                "box-shadow": "inset 0 1px 0 rgba(255,255,255,0.92), 0 1px 2px rgba(15,42,74,0.05)",
+                              }}
+                            >
+                              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.45" />
+                                <ellipse cx="8" cy="8" rx="2.9" ry="6.1" stroke="currentColor" stroke-width="1.25" />
+                                <path d="M2 8h12" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+                              </svg>
+                              <span>Browser</span>
+                            </button>
                             <Show when={contextOpen()}>
                               <Tabs.Trigger
                                 value="context"
@@ -801,7 +836,7 @@ export function SessionSidePanel(props: {
                 id="file-tree-panel"
                 class="relative min-w-0 h-full shrink-0 overflow-hidden"
                 classList={{
-                  "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] motion-reduce:transition-none":
+                  "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none":
                     !props.size.active(),
                 }}
                 style={{ width: treeWidth() }}

@@ -13,6 +13,7 @@ import { Prompt } from "./session/prompt"
 import { PromptInput } from "@sutradhar/schema/prompt-input"
 import { EventV2 } from "./event"
 import { Database } from "./database/database"
+import { ChatStore } from "./chat-store"
 import { SessionProjector } from "./session/projector"
 import { SessionMessageTable, SessionTable } from "./session/sql"
 import { SessionSchema } from "./session/schema"
@@ -238,6 +239,16 @@ const layer = Layer.effect(
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
           time: { created: now, updated: now },
         })
+        if (ChatStore.isChatDirectory(input.location.directory)) {
+          ChatStore.upsert({
+            id: info.id,
+            title: info.title,
+            directory: info.directory,
+            agent: info.agent,
+            created: info.time.created,
+            updated: info.time.updated,
+          })
+        }
         const projected = yield* events
           .publish(SessionV1.Event.Created, { sessionID, info }, { location: input.location })
           .pipe(

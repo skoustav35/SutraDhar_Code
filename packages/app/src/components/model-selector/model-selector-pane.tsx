@@ -3,15 +3,45 @@ import { Button } from "@sutradhar/ui/button"
 import { useDialog } from "@sutradhar/ui/context/dialog"
 import { Dialog } from "@sutradhar/ui/dialog"
 import { Icon } from "@sutradhar/ui/icon"
-import { ProviderIcon } from "@sutradhar/ui/provider-icon"
 import { Tooltip } from "@sutradhar/ui/tooltip"
-import { createEffect, createMemo, createSignal, For, on, onMount, Show, type Component, type ComponentProps, type JSX } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onMount,
+  Show,
+  type Component,
+  type ComponentProps,
+  type JSX,
+} from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useLocal, type ModelKey } from "@/context/local"
+import { useSettings } from "@/context/settings"
+import { useSutradharEntitlement } from "@/context/entitlement"
+import { useSutradharAuth } from "@/context/sutradhar-auth"
+import { openSutradharAuthDialog } from "@/components/dialog-sutradhar-auth"
+import { openProUpgradeDialog } from "@/components/dialog-pro-upgrade"
+import { showToast } from "@/utils/toast"
 import { decode64 } from "@/utils/base64"
 import { ModelTooltip } from "../model-tooltip"
-import { buildModelCatalog, formatContextWindow, isReasoningModel, modelCatalogKey, type ModelCatalogItem } from "./model-catalog"
+import {
+  buildModelCatalog,
+  isReasoningModel,
+  modelCatalogKey,
+  resolveModelCatalogTier,
+  resolveModelCreditMultiplier,
+  resolveModelDescription,
+  type ModelCatalogItem,
+} from "./model-catalog"
 import "./model-selector-pane.css"
+
+export type ModelVariantSelection = {
+  readonly list: () => readonly string[]
+  readonly current: () => string | undefined
+  readonly set: (value: string | undefined) => void
+}
 
 export type ModelSelectionState = {
   readonly list: () => readonly ModelCatalogItem[]
@@ -19,11 +49,12 @@ export type ModelSelectionState = {
   readonly recent?: () => readonly (ModelCatalogItem | undefined)[]
   readonly set: (value: ModelKey | undefined, options?: { recent?: boolean }) => void
   readonly visible?: (value: ModelKey) => boolean
+  readonly variant?: ModelVariantSelection
 }
 
 type ModelSelectorTriggerProps = Omit<ComponentProps<typeof Popover.Trigger>, "as" | "ref">
 type ModelSelectorTrigger = (props: ModelSelectorTriggerProps) => JSX.Element
-type DismissCause = "escape" | "outside" | "select" | "manage" | "provider"
+type DismissCause = "escape" | "outside" | "select"
 
 function resolveModelState(explicit?: ModelSelectionState): ModelSelectionState {
   if (explicit) return explicit
@@ -36,20 +67,65 @@ function useSafeDirectory(hasExplicitModel: boolean) {
   return () => decode64(local.slug())
 }
 
-function providerIconID(id: string): ComponentProps<typeof ProviderIcon>["id"] {
-  if (id === "sutradhar") return "sutradhar"
-  if (id === "anthropic") return "anthropic"
-  if (id === "openai") return "openai"
-  if (id === "google") return "google"
-  if (id === "openrouter") return "openrouter"
-  if (id === "vercel") return "vercel"
-  return "anthropic"
+function formatVariantLabel(value: string): string {
+  const clean = value.trim()
+  if (!clean || clean.toLowerCase() === "default") return "Auto"
+  if (clean.toLowerCase() === "medium") return "Med"
+  if (clean.toLowerCase() === "minimal") return "Min"
+  return clean.charAt(0).toUpperCase() + clean.slice(1)
+}
+
+function LockSignIcon() {
+  return (
+    <svg
+      class="sutradhar-model-pane-lock-icon"
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M5.25 7V5.25a2.75 2.75 0 1 1 5.5 0V7"
+        stroke="currentColor"
+        stroke-width="1.45"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <rect
+        x="3.5"
+        y="7"
+        width="9"
+        height="6.75"
+        rx="2"
+        stroke="currentColor"
+        stroke-width="1.45"
+      />
+    </svg>
+  )
+}
+
+function ThinkingOrbIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.9L9.45 5.95L13.5 7.4L9.45 8.85L8 12.9L6.55 8.85L2.5 7.4L6.55 5.95L8 1.9Z"
+        stroke="currentColor"
+        stroke-width="1.35"
+        stroke-linejoin="round"
+        fill="currentColor"
+        fill-opacity="0.14"
+      />
+      <circle cx="12.6" cy="3.4" r="1" fill="currentColor" />
+    </svg>
+  )
 }
 
 export function ModelSelectorPane(props: {
   provider?: string
   model?: ModelSelectionState
   onSelect?: (item: ModelCatalogItem) => void
+  onDismiss?: () => void
   onManage?: () => void
   onConnectProvider?: () => void
   onSync?: () => Promise<void> | void
@@ -57,12 +133,18 @@ export function ModelSelectorPane(props: {
   showFooter?: boolean
   autofocusSearch?: boolean
 }) {
-  const language = useLanguage()
   const model = resolveModelState(props.model)
-  const [query, setQuery] = createSignal("")
+  const settings = useSettings()
+  const auth = useSutradharAuth()
+  const entitlement = useSutradharEntitlement()
+  let dialog: ReturnType<typeof useDialog> | undefined
+  try {
+    dialog = useDialog()
+  } catch {
+    dialog = undefined
+  }
   const [activeIndex, setActiveIndex] = createSignal(0)
-  const [syncing, setSyncing] = createSignal(false)
-  let searchRef: HTMLInputElement | undefined
+  let paneRef: HTMLDivElement | undefined
   const buttonRefs = new Map<number, HTMLButtonElement>()
 
   const catalog = createMemo(() =>
@@ -71,7 +153,7 @@ export function ModelSelectorPane(props: {
       recent: (model.recent?.() ?? []).filter((item): item is ModelCatalogItem => !!item),
       visible: model.visible,
       providerFilter: props.provider,
-      query: query(),
+      tierFilter: "all",
     }),
   )
 
@@ -80,16 +162,38 @@ export function ModelSelectorPane(props: {
     return active ? modelCatalogKey(active) : ""
   })
 
+  const variantOptions = createMemo(() => {
+    const raw = model.variant?.list?.() ?? []
+    const cleaned = raw.filter((v) => typeof v === "string" && v.trim().length > 0)
+    if (cleaned.length === 0) return []
+    return ["default", ...cleaned]
+  })
+
+  const activeVariant = createMemo(() => model.variant?.current?.() ?? "default")
+  const streamThinking = createMemo(() => settings.general.streamThinking())
+
+  const activeVariantIndex = createMemo(() => {
+    const opts = variantOptions()
+    const idx = opts.indexOf(activeVariant())
+    return idx >= 0 ? idx : 0
+  })
+
+  const effortProgressPercent = createMemo(() => {
+    const opts = variantOptions()
+    if (opts.length <= 1) return 0
+    return (activeVariantIndex() / (opts.length - 1)) * 100
+  })
+
   createEffect(
     on(
-      () => catalog().flat.length,
+      () => catalog().unifiedFlat.length,
       (len) => {
         if (len === 0) {
           setActiveIndex(0)
           return
         }
-        const selectedIdx = catalog().flat.findIndex((entry) => modelCatalogKey(entry.item) === currentKey())
-        if (selectedIdx >= 0 && !query().trim()) {
+        const selectedIdx = catalog().unifiedFlat.findIndex((entry) => modelCatalogKey(entry.item) === currentKey())
+        if (selectedIdx >= 0) {
           setActiveIndex(selectedIdx)
           return
         }
@@ -101,17 +205,53 @@ export function ModelSelectorPane(props: {
   onMount(() => {
     if (props.autofocusSearch === false) return
     requestAnimationFrame(() => {
-      searchRef?.focus({ preventScroll: true })
+      paneRef?.focus({ preventScroll: true })
     })
   })
 
+  const canUsePro = createMemo(() => entitlement.canUsePro())
+
+  const isProLocked = (item: ModelCatalogItem) =>
+    resolveModelCatalogTier(item) === "pro" && !canUsePro()
+
+  const firstFreeModel = createMemo(() =>
+    catalog().unifiedFlat.find((entry) => resolveModelCatalogTier(entry.item) === "free")?.item,
+  )
+
+  const openUpgradePrompt = (item?: ModelCatalogItem) => {
+    props.onDismiss?.()
+    if (dialog) {
+      const freeFallback = firstFreeModel()
+      const multiplier = item ? resolveModelCreditMultiplier(item) : undefined
+      openProUpgradeDialog(dialog, {
+        modelName: item ? item.name : "Sutradhar Pro",
+        reason: item
+          ? `${item.name}${multiplier ? ` (${multiplier})` : ""} is a Pro model. Upgrade to Sutradhar Pro to unlock it.`
+          : "Upgrade to Sutradhar Pro to unlock all Pro models and remove ads.",
+        freeModelName: freeFallback?.name,
+        onSwitchToFree: freeFallback
+          ? () => model.set({ providerID: freeFallback.provider.id, modelID: freeFallback.id }, { recent: true })
+          : undefined,
+      })
+      return
+    }
+    showToast({
+      title: item ? `${item.name} · Pro Model` : "Sutradhar Pro",
+      description: "Upgrade to Sutradhar Pro to unlock Pro models.",
+    })
+  }
+
   const selectItem = (item: ModelCatalogItem) => {
+    if (isProLocked(item)) {
+      openUpgradePrompt(item)
+      return
+    }
     model.set({ providerID: item.provider.id, modelID: item.id }, { recent: true })
     props.onSelect?.(item)
   }
 
   const moveHighlight = (delta: number) => {
-    const list = catalog().flat
+    const list = catalog().unifiedFlat
     if (list.length === 0) return
     const next = (activeIndex() + delta + list.length) % list.length
     setActiveIndex(next)
@@ -119,7 +259,7 @@ export function ModelSelectorPane(props: {
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
-    const list = catalog().flat
+    const list = catalog().unifiedFlat
     if (event.key === "ArrowDown") {
       event.preventDefault()
       moveHighlight(1)
@@ -151,21 +291,20 @@ export function ModelSelectorPane(props: {
     }
   }
 
-  const indexFor = (section: "recent" | "group", groupId: string, item: ModelCatalogItem) =>
-    catalog().flat.findIndex(
-      (entry) =>
-        entry.section === section &&
-        entry.groupId === groupId &&
-        modelCatalogKey(entry.item) === modelCatalogKey(item),
+  const indexFor = (groupId: string, item: ModelCatalogItem) =>
+    catalog().unifiedFlat.findIndex(
+      (entry) => entry.groupId === groupId && modelCatalogKey(entry.item) === modelCatalogKey(item),
     )
 
-  const renderRow = (item: ModelCatalogItem, section: "recent" | "group", groupId: string) => {
-    const index = () => indexFor(section, groupId, item)
+  const renderRow = (item: ModelCatalogItem, groupId: string) => {
+    const index = () => indexFor(groupId, item)
     const isSelected = () => modelCatalogKey(item) === currentKey()
     const isActive = () => index() === activeIndex()
-    const contextText = () => formatContextWindow(item.limit?.context)
-    const reasoning = () => isReasoningModel(item)
-    const free = () => item.cost?.input === 0 && item.provider.id !== "sutradhar"
+    const reasoning = isReasoningModel(item)
+    const tier = resolveModelCatalogTier(item)
+    const isFreeTier = tier === "free"
+    const creditMultiplier = resolveModelCreditMultiplier(item)
+    const locked = createMemo(() => tier === "pro" && !canUsePro())
 
     const row = (
       <button
@@ -177,33 +316,44 @@ export function ModelSelectorPane(props: {
         class="sutradhar-model-pane-item"
         data-active={isActive() ? "true" : undefined}
         data-selected={isSelected() ? "true" : undefined}
+        data-locked={locked() ? "true" : undefined}
         data-model-id={item.id}
         data-provider-id={item.provider.id}
+        data-model-tier={tier}
         onMouseEnter={() => {
           const i = index()
           if (i >= 0) setActiveIndex(i)
         }}
         onClick={() => selectItem(item)}
       >
-        <ProviderIcon id={providerIconID(item.provider.id)} class="size-4 shrink-0" />
-        <span class="sutradhar-model-pane-item-main">
+        <span class="sutradhar-model-pane-item-copy">
           <span class="sutradhar-model-pane-item-name">{item.name}</span>
-          <Show when={reasoning()}>
-            <span class="sutradhar-model-pane-badge">Thinking</span>
-          </Show>
-          <Show when={free()}>
-            <span class="sutradhar-model-pane-badge">{language.t("model.tag.free")}</span>
-          </Show>
         </span>
+
         <span class="sutradhar-model-pane-meta">
-          <Show when={contextText()}>
-            <span>{contextText()}</span>
+          <Show when={creditMultiplier}>
+            <span
+              class="sutradhar-model-pane-multiplier"
+              data-locked={locked() ? "true" : undefined}
+              title={`Pro model · ${creditMultiplier} credit multiplier`}
+            >
+              {creditMultiplier}
+            </span>
           </Show>
-          <span class="sutradhar-model-pane-check">
-            <Show when={isSelected()}>
+          <Show when={locked()}>
+            <span
+              class="sutradhar-model-pane-lock"
+              aria-label="Pro model locked — upgrade required"
+              title="Upgrade to Pro to unlock"
+            >
+              <LockSignIcon />
+            </span>
+          </Show>
+          <Show when={isSelected() && !locked()}>
+            <span class="sutradhar-model-pane-check" aria-hidden="true">
               <Icon name="check" size="small" />
-            </Show>
-          </span>
+            </span>
+          </Show>
         </span>
       </button>
     )
@@ -220,16 +370,16 @@ export function ModelSelectorPane(props: {
             model={{
               id: item.id,
               name: item.name,
-              description: item.description,
+              description: resolveModelDescription(item),
               provider: { name: item.provider.name },
               capabilities: {
-                reasoning: reasoning(),
+                reasoning,
                 input: item.capabilities?.input ?? { text: true, image: false, audio: false, video: false, pdf: false },
               },
               limit: { context: item.limit.context },
             }}
             latest={item.latest}
-            free={free()}
+            free={isFreeTier}
           />
         }
       >
@@ -238,130 +388,152 @@ export function ModelSelectorPane(props: {
     )
   }
 
-  return (
-    <div class="sutradhar-model-pane" data-component="model-selector-pane" onKeyDown={handleKeyDown}>
-      <div class="sutradhar-model-pane-search">
-        <Icon name="magnifying-glass" size="small" class="sutradhar-model-pane-search-icon" />
-        <input
-          ref={searchRef}
-          type="text"
-          class="sutradhar-model-pane-input"
-          value={query()}
-          placeholder={language.t("dialog.model.search.placeholder")}
-          spellcheck={false}
-          autocomplete="off"
-          autocapitalize="off"
-          onInput={(e) => {
-            setQuery(e.currentTarget.value)
-            setActiveIndex(0)
-          }}
-        />
-        <Show when={query().length > 0}>
-          <button
-            type="button"
-            class="sutradhar-model-pane-action"
-            aria-label={language.t("common.clear")}
-            onClick={() => {
-              setQuery("")
-              setActiveIndex(0)
-              searchRef?.focus({ preventScroll: true })
-            }}
-          >
-            <Icon name="circle-x" size="small" />
-          </button>
-        </Show>
-      </div>
+  const multipleProviders = createMemo(() => catalog().groups.length > 1)
+  const showUpgradeFooter = createMemo(
+    () => props.showFooter !== false && auth.isAuthenticated() && !canUsePro() && catalog().proCount > 0,
+  )
 
+  return (
+    <div
+      ref={paneRef}
+      tabIndex={-1}
+      class="sutradhar-model-pane"
+      data-component="model-selector-pane"
+      onKeyDown={handleKeyDown}
+    >
       <div
         class="sutradhar-model-pane-scroll"
         style={props.maxScrollHeight ? { "max-height": props.maxScrollHeight } : undefined}
       >
         <Show
-          when={catalog().totalCount > 0}
+          when={auth.isAuthenticated()}
           fallback={
-            <div class="sutradhar-model-pane-empty">
-              <div>{query().trim() ? language.t("dialog.model.empty") : "No connected models ready"}</div>
-              <Show when={query().trim()}>
-                <div class="mt-2">
-                  <Button
-                    size="small"
-                    variant="secondary"
-                    onClick={() => {
-                      setQuery("")
-                      searchRef?.focus({ preventScroll: true })
-                    }}
-                  >
-                    Clear search
-                  </Button>
-                </div>
-              </Show>
+            <div class="sutradhar-model-pane-empty space-y-2.5 py-5">
+              <div class="text-[12.5px] font-medium text-text-strong">Sign in to view models</div>
+              <div class="text-[11px] leading-relaxed text-text-weak">
+                Sign in with your Sutradhar account to access Free and Pro models.
+              </div>
+              <div class="pt-1 flex justify-center">
+                <Button
+                  size="small"
+                  variant="primary"
+                  onClick={() => {
+                    props.onDismiss?.()
+                    if (dialog) openSutradharAuthDialog(dialog, true)
+                    else void auth.startGoogleSignIn()
+                  }}
+                >
+                  Sign In
+                </Button>
+              </div>
             </div>
           }
         >
-          <Show when={catalog().recent.length > 0}>
-            <div class="sutradhar-model-pane-section">
-              <div class="sutradhar-model-pane-section-header">
-                <span>Recent</span>
+          <Show
+            when={catalog().totalCount > 0}
+            fallback={
+              <div class="sutradhar-model-pane-empty">
+                <div>No models available</div>
               </div>
-              <For each={catalog().recent}>{(item) => renderRow(item, "recent", "__recent__")}</For>
+            }
+          >
+            <div class="sutradhar-model-pane-list" role="listbox" aria-label="Models">
+              <For each={catalog().groups}>
+                {(group) => (
+                  <div class="sutradhar-model-pane-group" data-provider-group={group.id}>
+                    <Show when={multipleProviders()}>
+                      <div class="sutradhar-model-pane-group-label">{group.label}</div>
+                    </Show>
+                    <For each={group.items}>{(item) => renderRow(item, group.id)}</For>
+                  </div>
+                )}
+              </For>
             </div>
           </Show>
-
-          <For each={catalog().groups}>
-            {(group) => (
-              <div class="sutradhar-model-pane-section" data-provider-group={group.id}>
-                <div class="sutradhar-model-pane-section-header">
-                  <span>{group.label}</span>
-                  <span>{group.items.length}</span>
-                </div>
-                <For each={group.items}>{(item) => renderRow(item, "group", group.id)}</For>
-              </div>
-            )}
-          </For>
         </Show>
       </div>
 
-      <Show when={props.showFooter !== false && (props.onConnectProvider || props.onManage || props.onSync)}>
-        <div class="sutradhar-model-pane-footer" data-slot="model-pane-footer">
-          <Show when={props.onConnectProvider || props.onManage}>
-            <div class="sutradhar-model-pane-footer-row">
-              <Show when={props.onConnectProvider}>
-                <button
-                  type="button"
-                  class="sutradhar-model-pane-footer-btn"
-                  onClick={() => props.onConnectProvider?.()}
-                >
-                  <Icon name="plus-small" size="small" />
-                  <span>{language.t("command.provider.connect")}</span>
-                </button>
-              </Show>
-              <Show when={props.onManage}>
-                <button
-                  type="button"
-                  class="sutradhar-model-pane-footer-btn"
-                  onClick={() => props.onManage?.()}
-                >
-                  <Icon name="sliders" size="small" />
-                  <span>{language.t("dialog.model.manage")}</span>
-                </button>
-              </Show>
-            </div>
-          </Show>
-          <Show when={props.onSync}>
+      {/* Polished macOS-style Thinking Control Card */}
+      <Show when={auth.isAuthenticated() && catalog().totalCount > 0}>
+        <div class="sutradhar-model-pane-thinking-wrap" data-slot="model-thinking-selector">
+          <div class="sutradhar-model-pane-thinking-card" data-enabled={streamThinking() ? "true" : "false"}>
             <button
               type="button"
-              class="sutradhar-model-pane-footer-btn sutradhar-model-pane-footer-btn--accent"
-              disabled={syncing()}
-              onClick={() => {
-                if (syncing() || !props.onSync) return
-                setSyncing(true)
-                void Promise.resolve(props.onSync()).finally(() => setSyncing(false))
-              }}
+              role="switch"
+              aria-checked={streamThinking()}
+              class="sutradhar-model-pane-thinking-toggle-row"
+              onClick={() => settings.general.setStreamThinking(!streamThinking())}
             >
-              <Icon name="reset" size="small" classList={{ "animate-spin": syncing() }} />
-              <span>{syncing() ? "Syncing live models…" : "Sync Live Models"}</span>
+              <span class="sutradhar-model-pane-thinking-orb" data-active={streamThinking() ? "true" : undefined}>
+                <ThinkingOrbIcon />
+              </span>
+              <span class="sutradhar-model-pane-thinking-copy">
+                <span class="sutradhar-model-pane-thinking-title">Thinking</span>
+                <span class="sutradhar-model-pane-thinking-state">
+                  {streamThinking() ? "Live reasoning" : "Standard"}
+                </span>
+              </span>
+              <span class="sutradhar-model-pane-switch" data-checked={streamThinking() ? "true" : undefined} aria-hidden="true">
+                <span class="sutradhar-model-pane-switch-thumb" />
+              </span>
             </button>
-          </Show>
+
+            <Show when={variantOptions().length > 1 && model.variant}>
+              <div class="sutradhar-model-pane-effort" role="radiogroup" aria-label="Thinking depth">
+                <div class="sutradhar-model-pane-effort-track" aria-hidden="true">
+                  <div
+                    class="sutradhar-model-pane-effort-fill"
+                    style={{ width: `${effortProgressPercent()}%` }}
+                  />
+                </div>
+                <div class="sutradhar-model-pane-effort-stops">
+                  <For each={variantOptions()}>
+                    {(variant, idx) => {
+                      const selected = () => activeVariant() === variant
+                      const passed = () => idx() <= activeVariantIndex()
+                      return (
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selected()}
+                          class="sutradhar-model-pane-effort-stop"
+                          data-selected={selected() ? "true" : undefined}
+                          data-passed={passed() ? "true" : undefined}
+                          onClick={() => model.variant?.set(variant === "default" ? undefined : variant)}
+                        >
+                          <span class="sutradhar-model-pane-effort-dot" />
+                          <span class="sutradhar-model-pane-effort-label">{formatVariantLabel(variant)}</span>
+                        </button>
+                      )
+                    }}
+                  </For>
+                </div>
+              </div>
+            </Show>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={showUpgradeFooter()}>
+        <div class="sutradhar-model-pane-footer" data-slot="model-pane-footer">
+          <button
+            type="button"
+            class="sutradhar-model-pane-upgrade"
+            onClick={() => openUpgradePrompt()}
+          >
+            <span class="sutradhar-model-pane-upgrade-left">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M8 1.75L9.65 6.35L14.25 8L9.65 9.65L8 14.25L6.35 9.65L1.75 8L6.35 6.35L8 1.75Z"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span>Upgrade to Pro</span>
+            </span>
+            <span class="sutradhar-model-pane-upgrade-hint">Unlock</span>
+          </button>
         </div>
       </Show>
     </div>
@@ -377,27 +549,11 @@ function UnifiedModelPopover(props: {
 }) {
   const [open, setOpen] = createSignal(false)
   const [dismiss, setDismiss] = createSignal<DismissCause | null>(null)
-  const dialog = useDialog()
   const language = useLanguage()
-  const directory = useSafeDirectory(Boolean(props.model))
 
   const close = (cause: DismissCause) => {
     setDismiss(cause)
     setOpen(false)
-  }
-
-  const handleManage = () => {
-    close("manage")
-    void import("../dialog-manage-models").then((mod) => {
-      void dialog.show(() => <mod.DialogManageModels />)
-    })
-  }
-
-  const handleConnectProvider = () => {
-    close("provider")
-    void import("../dialog-connect-provider").then((mod) => {
-      void dialog.show(() => <mod.DialogConnectProvider directory={directory} />)
-    })
   }
 
   return (
@@ -409,7 +565,7 @@ function UnifiedModelPopover(props: {
       }}
       modal={false}
       placement="top-start"
-      gutter={6}
+      gutter={8}
     >
       <Popover.Trigger as={props.trigger} />
       <Popover.Portal>
@@ -438,9 +594,7 @@ function UnifiedModelPopover(props: {
               provider={props.provider}
               model={props.model}
               onSelect={() => close("select")}
-              onManage={handleManage}
-              onConnectProvider={handleConnectProvider}
-              onSync={props.onSync}
+              onDismiss={() => close("outside")}
             />
           </Show>
         </Popover.Content>
@@ -494,12 +648,6 @@ export const DialogSelectModel: Component<{
   const language = useLanguage()
   const directory = useSafeDirectory(Boolean(props.model))
 
-  const handleManage = () => {
-    void import("../dialog-manage-models").then((mod) => {
-      void dialog.show(() => <mod.DialogManageModels />)
-    })
-  }
-
   const handleConnectProvider = () => {
     void import("../dialog-connect-provider").then((mod) => {
       void dialog.show(() => <mod.DialogConnectProvider directory={directory} />)
@@ -519,9 +667,7 @@ export const DialogSelectModel: Component<{
         provider={props.provider}
         model={props.model}
         onSelect={() => dialog.close()}
-        onManage={handleManage}
-        onConnectProvider={handleConnectProvider}
-        onSync={props.onSync}
+        onDismiss={() => dialog.close()}
         maxScrollHeight="360px"
       />
     </Dialog>

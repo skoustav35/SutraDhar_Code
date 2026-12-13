@@ -57,16 +57,16 @@ export function NewSessionView(props: {
             </div>
           }
         >
-          <div class="sutradhar-mode-enter absolute inset-x-0 top-[25.375%] flex justify-center px-6">
+          <div class="sutradhar-mode-enter relative z-10 flex h-full w-full flex-col items-center justify-center px-4 pb-10 @[480px]:px-6">
             <div class={NEW_SESSION_CONTENT_WIDTH}>
               <SutradharWordmark />
-              <div class="mt-8 flex flex-col gap-8">
+              <div class="mt-7 flex flex-col gap-5">
                 <PromptInputV2Composer controller={props.input} />
                 <Show when={props.project.empty()}>
                   <PromptProjectAddButton controller={props.project} />
                 </Show>
                 <Show when={props.project.selected()}>
-                  <div class="flex min-h-7 min-w-0 flex-col items-center justify-center gap-0 text-v2-text-text-faint sm:flex-row">
+                  <div class="flex min-h-7 min-w-0 flex-col items-center justify-center gap-0.5 text-v2-text-text-faint sm:flex-row">
                     <PromptProjectSelector controller={props.project} placement="bottom" />
                     <Show
                       when={props.workspace.bar.visible()}

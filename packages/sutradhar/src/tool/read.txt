@@ -1,14 +1,15 @@
-Read a file or directory from the local filesystem. If the path does not exist, an error is returned.
+Read a file or directory from the local filesystem. If the path does not exist, an error is returned with nearby filename suggestions.
 
 Usage:
 - The filePath parameter should be an absolute path.
-- By default, this tool returns up to 2000 lines from the start of the file.
-- The offset parameter is the line number to start from (1-indexed).
-- To read later sections, call this tool again with a larger offset.
-- Use the grep tool to find specific content in large files or files with long lines.
-- If you are unsure of the correct file path, use the glob tool to look up filenames by glob pattern.
-- Contents are returned with each line prefixed by its line number as `<line>: <content>`. For example, if a file has contents "foo\n", you will receive "1: foo\n". For directories, entries are returned one per line (without line numbers) with a trailing `/` for subdirectories.
-- Any line longer than 2000 characters is truncated.
-- Call this tool in parallel when you know there are multiple files you want to read.
-- Avoid tiny repeated slices (30 line chunks). If you need more context, read a larger window.
-- This tool can read image files and PDFs and return them as file attachments.
+- By default, this tool returns up to 2000 lines from the start of the file (capped at 50 KB).
+- Use `offset` (1-indexed line number) together with `limit` or `endLine` (inclusive) to read an exact section cleanly (e.g., `offset: 100, endLine: 220`).
+- Use `tail` (e.g., `tail: 80`) to read the last N lines from the end of a file cleanly without needing total line count first (cannot be combined with `offset` or `endLine`).
+- Use `grep` first to find exact line numbers in large files, then read targeted multi-line windows around matches.
+- If you are unsure of a file path, use `glob` first to discover files.
+- Text lines are returned as `<line>: <content>` (for example `1: export ...`). UTF-8 BOM is handled transparently so `oldString` in `edit` matches cleanly without copying hidden BOM characters.
+- Directories return entries one per line with a trailing `/` for subdirectories (supporting `offset` and `limit` pagination).
+- Any line longer than 2000 characters is truncated cleanly.
+- Call this tool in parallel when reading multiple files at once, and prefer reading meaningful contiguous ranges over tiny repeated 20-line slices.
+- Re-reading a file records its current on-disk snapshot so subsequent `edit`/`write` calls detect concurrent external changes safely.
+- Supports image files (PNG, JPEG, GIF, WEBP) and PDFs, returning them as multimodal attachments.

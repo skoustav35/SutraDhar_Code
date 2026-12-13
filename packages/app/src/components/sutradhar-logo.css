@@ -1,0 +1,176 @@
+.sutradhar-hd-logo {
+  --shd-stroke-start: #0284c7;
+  --shd-stroke-mid: #1d4ed8;
+  --shd-stroke-end: #0f294a;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.sutradhar-hd-logo[data-tone="ink"] {
+  --shd-stroke-start: #1e3a5f;
+  --shd-stroke-mid: #0f294a;
+  --shd-stroke-end: #0284c7;
+}
+
+.sutradhar-hd-logo[data-tone="light"] {
+  --shd-stroke-start: #7dd3fc;
+  --shd-stroke-mid: #ffffff;
+  --shd-stroke-end: #bae6fd;
+}
+
+.sutradhar-hd-logo__svg {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+  filter: drop-shadow(0 3px 10px rgba(2, 132, 199, 0.16));
+}
+
+.sutradhar-hd-logo__ring {
+  transform-origin: 40px 40px;
+}
+
+.sutradhar-hd-logo__loom {
+  transform-origin: 40px 40px;
+}
+
+.sutradhar-hd-logo__sutra-ink {
+  stroke-dasharray: 128;
+  stroke-dashoffset: 0;
+}
+
+.sutradhar-hd-logo__flourish {
+  stroke-dasharray: 64;
+  stroke-dashoffset: 0;
+}
+
+/* Active generating / thinking calligraphic ink-weaving animation */
+.sutradhar-hd-logo[data-animated="true"] .sutradhar-hd-logo__ring {
+  animation: sutradhar-ring-drift 7.5s linear infinite;
+}
+
+.sutradhar-hd-logo[data-animated="true"] .sutradhar-hd-logo__loom {
+  animation: sutradhar-loom-breathe 3.2s ease-in-out infinite;
+}
+
+.sutradhar-hd-logo[data-animated="true"] .sutradhar-hd-logo__sutra-ink {
+  stroke-dasharray: 94 34;
+  animation: sutradhar-ink-weave 2.15s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.sutradhar-hd-logo[data-animated="true"] .sutradhar-hd-logo__flourish {
+  stroke-dasharray: 46 22;
+  animation: sutradhar-flourish-flow 2.6s ease-in-out infinite;
+}
+
+.sutradhar-hd-logo[data-animated="true"] .sutradhar-hd-logo__dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sutradhar-dot-pulse 1.6s ease-in-out infinite;
+}
+
+.sutradhar-hd-logo[data-animated="true"] .sutradhar-hd-logo__dot--2 {
+  animation-delay: 0.24s;
+}
+
+.sutradhar-hd-logo[data-animated="true"] .sutradhar-hd-logo__dot--3 {
+  animation-delay: 0.48s;
+}
+
+@keyframes sutradhar-ring-drift {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sutradhar-loom-breathe {
+  0%,
+  100% {
+    opacity: 0.22;
+    transform: scale(0.96) rotate(0deg);
+  }
+  50% {
+    opacity: 0.52;
+    transform: scale(1.04) rotate(8deg);
+  }
+}
+
+@keyframes sutradhar-ink-weave {
+  0% {
+    stroke-dashoffset: 128;
+  }
+  50% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -128;
+  }
+}
+
+@keyframes sutradhar-flourish-flow {
+  0% {
+    stroke-dashoffset: 68;
+    opacity: 0.35;
+  }
+  50% {
+    stroke-dashoffset: 0;
+    opacity: 0.88;
+  }
+  100% {
+    stroke-dashoffset: -68;
+    opacity: 0.35;
+  }
+}
+
+@keyframes sutradhar-dot-pulse {
+  0%,
+  100% {
+    transform: scale(0.86);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.26);
+    opacity: 1;
+  }
+}
+
+.sutradhar-hd-logo__wordmark {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+
+.sutradhar-hd-logo__name {
+  font-family: Georgia, "Times New Roman", "Palatino Linotype", serif;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: #0f294a;
+}
+
+.sutradhar-hd-logo[data-tone="light"] .sutradhar-hd-logo__name {
+  color: #ffffff;
+}
+
+.sutradhar-hd-logo__tag {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  color: #0284c7;
+  margin-top: 2px;
+}
+
+.sutradhar-hd-logo[data-tone="light"] .sutradhar-hd-logo__tag {
+  color: #7dd3fc;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sutradhar-hd-logo * {
+    animation: none !important;
+  }
+}

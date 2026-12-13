@@ -16,6 +16,7 @@ import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
 import { useProviders } from "@/hooks/use-providers"
 import { pathKey } from "@/utils/path-key"
+import { FEATURED_PREMADE_AGENTS } from "@/utils/premade-agents"
 
 export function createPromptInputController(input: {
   sessionKey: Accessor<string>
@@ -35,15 +36,25 @@ export function createPromptInputController(input: {
 
   return createMemo<PromptInputControls>(() => {
     const isChatMode = layout.appMode.isChat()
+    const liveNames = local.agent.list().map((agent) => agent.name)
+    const fallbackNames = FEATURED_PREMADE_AGENTS.map((agent) => agent.name)
+    const orderedNames = [
+      ...new Set(
+        isChatMode
+          ? ["chat", ...fallbackNames, ...liveNames]
+          : [...liveNames, ...fallbackNames],
+      ),
+    ]
+    const currentName = local.agent.current()?.name ?? (isChatMode ? "chat" : orderedNames[0] ?? "build")
     return {
       agents: {
         available: sync().data.agent,
-        options: isChatMode ? ["chat"] : local.agent.list().map((agent) => agent.name),
-        current: isChatMode ? "chat" : (local.agent.current()?.name ?? ""),
-        loading: agentsQuery.isLoading,
-        visible: !isChatMode && local.agent.visible(),
+        options: orderedNames,
+        current: currentName,
+        loading: false,
+        visible: orderedNames.length > 0,
         select: (name) => {
-          if (!isChatMode) local.agent.set(name)
+          local.agent.set(name)
         },
       },
       model: {

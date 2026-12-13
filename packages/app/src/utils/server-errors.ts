@@ -25,13 +25,41 @@ function tr(translator: Translator | undefined, key: string, text: string, vars?
   return out
 }
 
+export function isProUpgradeRequiredError(error: unknown): boolean {
+  const text =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : typeof error === "object" && error !== null
+          ? JSON.stringify(error)
+          : ""
+  if (!text) return false
+  return /pro_subscription_required|subscription_required|Upgrade to Sutradhar Pro|active Sutradhar Pro subscription/i.test(
+    text,
+  )
+}
+
+const ADMIN_URL_PATTERN = /https?:\/\/(?:[^\s/]*sutradhar-admin[^\s/]*|127\.0\.0\.1:3099|localhost:3099)(?:\/[^\s"']*)?/gi
+
+export function sanitizePublicErrorMessage(message: string): string {
+  return message
+    .replace(ADMIN_URL_PATTERN, "Sutradhar Cloud")
+    .replace(/\bsutradhar-admin(?:\.vercel\.app)?\b/gi, "Sutradhar Cloud")
+}
+
 export function formatServerError(error: unknown, translate?: Translator, fallback?: string) {
   const unwrapped = unwrapNamedError(error)
   if (isConfigInvalidErrorLike(unwrapped)) return parseReadableConfigInvalidError(unwrapped, translate)
   if (isProviderModelNotFoundErrorLike(unwrapped)) return parseReadableProviderModelNotFoundError(unwrapped, translate)
-  if (error instanceof Error && error.message) return error.message
-  if (typeof error === "string" && error) return error
-  if (fallback) return fallback
+  if (error instanceof Error && error.message) {
+    if (error.message.includes("pro_subscription_required") || error.message.includes("subscription_required")) {
+      return "This is a Pro model. Upgrade to Sutradhar Pro to use this model."
+    }
+    return sanitizePublicErrorMessage(error.message)
+  }
+  if (typeof error === "string" && error) return sanitizePublicErrorMessage(error)
+  if (fallback) return sanitizePublicErrorMessage(fallback)
   return tr(translate, "error.chain.unknown", "Unknown error")
 }
 

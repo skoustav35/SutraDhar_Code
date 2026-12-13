@@ -6,8 +6,8 @@ export type UpdaterReadyRecord = { version: string }
 
 export type UpdaterBackend = {
   checkForUpdates(): Promise<{ isUpdateAvailable?: boolean; updateInfo?: { version?: string } } | null | undefined>
-  downloadUpdate(): Promise<unknown>
-  quitAndInstall(): void
+  downloadUpdate(onProgress?: (percent?: number) => void): Promise<unknown>
+  quitAndInstall(): void | Promise<void>
 }
 
 type UpdaterPersistence = {
@@ -50,7 +50,11 @@ export function createUpdaterController(input: {
       }
 
       transition({ status: "downloading", version })
-      await input.backend.downloadUpdate()
+      await input.backend.downloadUpdate((percent) => {
+        if (state.status === "downloading" && state.version === version && state.percent !== percent) {
+          transition({ status: "downloading", version, percent })
+        }
+      })
       await input.persistence.set({ version })
       return transition({ status: "ready", version })
     })()
@@ -77,13 +81,16 @@ export function createUpdaterController(input: {
     },
     check,
     async install() {
+      if (state.status === "downloading" && pending) {
+        await pending
+      }
       if (state.status !== "ready") throw new Error("Update is not ready to install")
       const version = state.version
       transition({ status: "installing", version })
       await input
         .stop()
-        .then(() => {
-          input.backend.quitAndInstall()
+        .then(async () => {
+          await input.backend.quitAndInstall()
           transition({ status: "ready", version })
         })
         .catch((error) => {

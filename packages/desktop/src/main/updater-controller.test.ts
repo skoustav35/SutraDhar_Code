@@ -108,4 +108,44 @@ describe("updater controller", () => {
     await expect(failed.install()).rejects.toThrow("stop failed")
     expect(failed.getState()).toEqual({ status: "ready", version: "2.0.0" })
   })
+
+  test("emits download progress and allows install() while download is in progress", async () => {
+    let releaseDownload!: () => void
+    const installed: string[] = []
+    const controller = createUpdaterController({
+      enabled: true,
+      currentVersion: "1.0.0",
+      backend: {
+        checkForUpdates: async () => ({ isUpdateAvailable: true, updateInfo: { version: "1.0.5" } }),
+        downloadUpdate: async (onProgress) => {
+          onProgress?.(25)
+          onProgress?.(75)
+          await new Promise<void>((resolve) => {
+            releaseDownload = resolve
+          })
+          onProgress?.(100)
+        },
+        quitAndInstall() {
+          installed.push("1.0.5")
+        },
+      },
+      persistence: { get: () => undefined, set() {}, clear() {} },
+      stop: async () => {},
+    })
+
+    const states: ReturnType<typeof controller.getState>[] = []
+    controller.subscribe((state) => states.push(state))
+
+    const checkPromise = controller.start()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(controller.getState()).toEqual({ status: "downloading", version: "1.0.5", percent: 75 })
+
+    const installPromise = controller.install()
+    releaseDownload()
+    await Promise.all([checkPromise, installPromise])
+
+    expect(installed).toEqual(["1.0.5"])
+    expect(states.some((s) => s.status === "downloading" && s.percent === 25)).toBe(true)
+    expect(states.some((s) => s.status === "downloading" && s.percent === 75)).toBe(true)
+  })
 })

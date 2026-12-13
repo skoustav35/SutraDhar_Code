@@ -606,3 +606,64 @@ describe("tool.read binary detection", () => {
     }),
   )
 })
+
+describe("tool.read full-suite range, tail & metadata", () => {
+  it.live("reads inclusive endLine windows cleanly with fileInfo", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const filePath = path.join(dir, "range.ts")
+      yield* put(filePath, "a\r\nb\r\nc\r\nd\r\ne")
+
+      const result = yield* exec(dir, { filePath, offset: 2, endLine: 4 })
+      expect(result.output).toContain("2: b")
+      expect(result.output).toContain("4: d")
+      expect(result.output).not.toContain("1: a")
+      expect(result.output).not.toContain("5: e")
+      expect(result.metadata.fileInfo).toMatchObject({
+        path: filePath,
+        totalLines: 5,
+        lineEnding: "crlf",
+        bom: false,
+      })
+    }),
+  )
+
+  it.live("reads trailing lines with tail and strips UTF-8 BOM from line 1", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const filePath = path.join(dir, "tail.log")
+      const bom = String.fromCharCode(0xfeff)
+      yield* put(filePath, `${bom}l1\nl2\nl3\nl4\nl5`)
+
+      const full = yield* exec(dir, { filePath })
+      expect(full.output).toContain("1: l1")
+      expect(full.output).not.toContain(bom)
+      expect(full.metadata.fileInfo?.bom).toBe(true)
+
+      const tailed = yield* exec(dir, { filePath, tail: 2 })
+      expect(tailed.output).toContain("4: l4")
+      expect(tailed.output).toContain("5: l5")
+      expect(tailed.output).not.toContain("3: l3")
+      expect(tailed.metadata.display).toMatchObject({
+        type: "file",
+        lineStart: 4,
+        lineEnd: 5,
+        totalLines: 5,
+      })
+    }),
+  )
+
+  it.live("rejects combining tail with offset > 1 or endLine < offset", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const filePath = path.join(dir, "err.txt")
+      yield* put(filePath, "one\ntwo\nthree")
+
+      const combinedErr = yield* fail(dir, { filePath, offset: 2, tail: 2 })
+      expect(combinedErr.message).toContain("Cannot combine 'tail'")
+
+      const rangeErr = yield* fail(dir, { filePath, offset: 3, endLine: 2 })
+      expect(rangeErr.message).toContain("Invalid line range")
+    }),
+  )
+})

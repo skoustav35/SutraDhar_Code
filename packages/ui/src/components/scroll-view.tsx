@@ -143,6 +143,7 @@ export function ScrollView(props: ScrollViewProps) {
     isScrolling: false,
     thumbHeight: 0,
     thumbTop: 0,
+    scrollPercent: 0,
     showThumb: false,
   })
   const isHovered = () => state.isHovered
@@ -150,6 +151,7 @@ export function ScrollView(props: ScrollViewProps) {
   const isScrolling = () => state.isScrolling
   const thumbHeight = () => state.thumbHeight
   const thumbTop = () => state.thumbTop
+  const scrollPercent = () => state.scrollPercent
   const showThumb = () => state.showThumb
 
   let scrollIdleTimer: ReturnType<typeof setTimeout> | undefined
@@ -184,7 +186,7 @@ export function ScrollView(props: ScrollViewProps) {
     const trackClientHeight = thumbMount()?.clientHeight || clientHeight
     const trackHeight = trackClientHeight - trackPadding * 2
 
-    const minThumbHeight = 32
+    const minThumbHeight = 38
     // Calculate raw thumb height based on ratio
     let height = (clientHeight / scrollHeight) * trackHeight
     height = Math.max(height, minThumbHeight)
@@ -192,13 +194,15 @@ export function ScrollView(props: ScrollViewProps) {
     const maxScrollTop = scrollHeight - clientHeight
     const maxThumbTop = trackHeight - height
 
-    const top = maxScrollTop > 0 ? (scrollTop / maxScrollTop) * maxThumbTop : 0
+    const ratio = maxScrollTop > 0 ? Math.max(0, Math.min(1, scrollTop / maxScrollTop)) : 0
+    const top = ratio * maxThumbTop
 
     // Ensure thumb stays within bounds (shouldn't be necessary due to math above, but good for safety)
     const boundedTop = trackPadding + Math.max(0, Math.min(top, maxThumbTop))
 
     setState("thumbHeight", height)
     setState("thumbTop", boundedTop)
+    setState("scrollPercent", Math.round(ratio * 100))
   }
 
   onMount(() => {
@@ -270,20 +274,35 @@ export function ScrollView(props: ScrollViewProps) {
   }
 
   const renderThumb = () => (
-    <div
-      ref={(el) => {
-        thumbRef = el
-      }}
-      onPointerDown={onThumbPointerDown}
-      class="scroll-view__thumb"
-      data-visible={thumbVisible()}
-      data-dragging={isDragging()}
-      style={{
-        height: `${thumbHeight()}px`,
-        transform: `translateY(${thumbTop()}px)`,
-        "z-index": 100, // ensure it displays over content
-      }}
-    />
+    <>
+      <div
+        class="scroll-view__track"
+        aria-hidden="true"
+        data-visible={thumbVisible()}
+        data-dragging={isDragging()}
+        data-scrolling={isScrolling()}
+      />
+      <div
+        ref={(el) => {
+          thumbRef = el
+        }}
+        onPointerDown={onThumbPointerDown}
+        class="scroll-view__thumb"
+        data-visible={thumbVisible()}
+        data-dragging={isDragging()}
+        data-scrolling={isScrolling()}
+        data-compact={thumbHeight() < 48 ? "true" : undefined}
+        style={{
+          height: `${thumbHeight()}px`,
+          transform: `translateY(${thumbTop()}px)`,
+          "z-index": 100, // ensure it displays over content
+        }}
+      >
+        <span class="scroll-view__pill" aria-hidden="true">
+          <span class="scroll-view__percent">{scrollPercent()}%</span>
+        </span>
+      </div>
+    </>
   )
 
   // Keybinds implementation

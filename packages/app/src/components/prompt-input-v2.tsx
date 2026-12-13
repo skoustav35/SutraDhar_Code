@@ -4,9 +4,11 @@ import { ProviderIcon } from "@sutradhar/ui/provider-icon"
 import { ButtonV2 } from "@sutradhar/ui/v2/button-v2"
 import { Icon } from "@sutradhar/ui/v2/icon"
 import { KeybindV2 } from "@sutradhar/ui/v2/keybind-v2"
+import { MenuV2 } from "@sutradhar/ui/v2/menu-v2"
 import { TooltipV2 } from "@sutradhar/ui/v2/tooltip-v2"
 import type { ReferenceInfo } from "@sutradhar/sdk/v2/client"
-import { createEffect, createMemo, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { formatAgentLabel, getAgentMeta } from "@/utils/premade-agents"
 import { ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
 import { DialogSelectModelUnpaidV2 } from "@/components/dialog-select-model-unpaid-v2"
 import type { PromptInputProps } from "@/components/prompt-input/contracts"
@@ -23,12 +25,15 @@ import { usePermission } from "@/context/permission"
 import { type ImageAttachmentPart, usePrompt } from "@/context/prompt"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
-import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
+import { useSyncModelsAndApi } from "@/utils/sync-models-api"
 import { useSkills } from "@/context/skills"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { showToast } from "@/utils/toast"
 import { PromptInputV2, type PromptInputV2Suggestion } from "@sutradhar/session-ui/v2/prompt-input"
+import { PromptVoiceControl } from "@/components/prompt-voice-control"
+import { PromptPetControl } from "@/components/pet/prompt-pet-control"
+import { useSutradharPet } from "@/context/pet"
 import {
   createPromptInputV2Controller,
   createPromptInputV2State,
@@ -44,14 +49,16 @@ export type PromptInputV2ComposerProps = {
 export type PromptInputV2ControllerProps = Omit<PromptInputProps, "class" | "submission">
 export type PromptInputV2ComposerController = PromptInputV2Interaction & {
   readonly model: PromptInputProps["controls"]["model"]
+  readonly agents: PromptInputProps["controls"]["agents"]
+  readonly appendDictation?: (text: string) => void
 }
 
 export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
   const dialog = useDialog()
   const command = useCommand()
   const language = useLanguage()
-  const serverSDK = useServerSDK()
-  const syncModels = () => serverSDK().client.global.dispose().then(() => undefined)
+  const syncModelsApi = useSyncModelsAndApi()
+  const syncModels = () => syncModelsApi.sync().then(() => undefined)
 
   return (
     <div class="flex flex-col gap-3">
@@ -59,9 +66,25 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
         controller={props.controller}
         borderUnderlay={props.borderUnderlay}
         class={props.class}
-        variantControlVisible={!props.controller.model.loading}
+        variantControlVisible={false}
         attachKeybind={command.keybindParts("file.attach")}
         attachShortcut={command.keybind("file.attach")}
+        headerSlot={<PromptInputV2SkillSubPills />}
+        petControl={<PromptPetControl />}
+        voiceControl={
+          <PromptVoiceControl
+            onTranscript={(text) => props.controller.appendDictation?.(text)}
+            onFocusRestore={props.controller.restoreFocus}
+          />
+        }
+        agentControl={
+          <PromptInputV2AgentControl
+            agents={props.controller.agents}
+            title={language.t("command.agent.cycle")}
+            keybind={command.keybindParts("agent.cycle")}
+            onClose={props.controller.restoreFocus}
+          />
+        }
         modelControl={
           <PromptInputV2ModelControl
             loading={props.controller.model.loading}
@@ -95,6 +118,7 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
   const language = useLanguage()
   const platform = usePlatform()
   const skills = useSkills()
+  const pet = useSutradharPet()
   const prompt = props.state ?? usePrompt()
   let editor: HTMLDivElement | undefined
 
@@ -131,7 +155,7 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
       .current()
       .map((part) => ("content" in part ? part.content : ""))
       .join("")
-    return text.trim().length === 0 && attachments().length === 0 && commentCount() === 0
+    return text.trim().length === 0 && attachments().length === 0 && commentCount() === 0 && skills.selected().length === 0
   })
   const stopping = createMemo(() => working() && blank())
   const placeholder = createMemo(() =>
@@ -377,6 +401,7 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
       editor = element as HTMLDivElement
       props.ref?.(editor)
     },
+    hasExtraContent: () => skills.selected().length > 0,
     onSuggestionSelect(item) {
       if (item.kind !== "command") return
 
@@ -384,8 +409,9 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
         const skill = skills.installed().find((entry) => `skills.${entry.id}` === item.id)
         if (!skill) return
         return () => {
-          const text = skills.prompt(skill)
-          prompt.capture().set([{ type: "text", content: text, start: 0, end: text.length }], text.length)
+          skills.attach(skill.id)
+          const existingImages = prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image")
+          prompt.capture().set([{ type: "text", content: "", start: 0, end: 0 }, ...existingImages], 0)
           requestAnimationFrame(() => editor?.focus())
         }
       }
@@ -441,6 +467,7 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
     },
   })
   Object.defineProperty(controller, "model", { get: () => props.controls.model })
+  Object.defineProperty(controller, "agents", { get: () => props.controls.agents })
 
   command.register("prompt-input", () => [
     {
@@ -497,7 +524,238 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
     ),
   )
 
-  return controller as PromptInputV2ComposerController
+  const appendDictation = (spoken: string) => {
+    const clean = spoken.trim()
+    if (!clean) return
+    const current = prompt.current()
+    const currentText = current.map((p) => ("content" in p ? p.content : "")).join("")
+    const needsSpace = currentText.length > 0 && !/\s$/.test(currentText)
+    const addition = `${needsSpace ? " " : ""}${clean}`
+    const next = [...current]
+    const last = next[next.length - 1]
+    if (last && last.type === "text") {
+      next[next.length - 1] = {
+        ...last,
+        content: last.content + addition,
+        end: last.end + addition.length,
+      }
+    } else {
+      const start = currentText.length
+      next.push({ type: "text", content: addition, start, end: start + addition.length })
+    }
+    prompt.set(next, promptLength(next))
+    controller.restoreFocus()
+  }
+
+  onCleanup(
+    pet.registerPromptResponder({
+      submitPrompt: async (text) => {
+        const clean = text.trim()
+        if (!clean) return
+        controller.dispatch({ type: "mode.normal" })
+        prompt.set([{ type: "text", content: clean, start: 0, end: clean.length }], clean.length)
+        await submission.handleSubmit(new Event("submit"))
+      },
+      stopGeneration: () => submission.abort(),
+    }),
+  )
+
+  return Object.assign(controller, { appendDictation }) as PromptInputV2ComposerController
+}
+
+function PromptInputV2AgentControl(props: {
+  agents: PromptInputV2ComposerController["agents"]
+  title: string
+  keybind: string[]
+  onClose: () => void
+}) {
+  const activeName = () => props.agents.current || props.agents.options[0] || "build"
+  const activeMeta = () => getAgentMeta(activeName())
+  const availableDescriptions = createMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of props.agents.available as Array<{ name: string; description?: string }>) {
+      if (item.description) map.set(item.name, item.description)
+    }
+    return map
+  })
+
+  const grouped = createMemo(() => {
+    const featured: string[] = []
+    const rest: string[] = []
+    for (const name of props.agents.options) {
+      if (getAgentMeta(name)?.featured) featured.push(name)
+      else rest.push(name)
+    }
+    return { featured, rest }
+  })
+
+  const renderItem = (name: string) => {
+    const meta = getAgentMeta(name)
+    const label = formatAgentLabel(name)
+    const tagline = meta?.tagline ?? availableDescriptions().get(name) ?? "Workspace agent"
+    const accent = meta?.accent ?? "#0284c7"
+    const selected = () => activeName() === name
+    return (
+      <MenuV2.Item
+        closeOnSelect
+        onSelect={() => {
+          props.agents.select(name)
+          queueMicrotask(props.onClose)
+        }}
+        class="prompt-agent-menu-item"
+      >
+        <span
+          aria-hidden="true"
+          class="flex size-7 shrink-0 items-center justify-center rounded-lg"
+          style={{
+            background: `color-mix(in srgb, ${accent} 14%, transparent)`,
+            border: `1px solid color-mix(in srgb, ${accent} 28%, transparent)`,
+          }}
+        >
+          <span
+            class="size-2.5 rounded-full"
+            style={{
+              background: accent,
+              "box-shadow": selected() ? `0 0 0 3px color-mix(in srgb, ${accent} 26%, transparent)` : undefined,
+            }}
+          />
+        </span>
+        <span class="min-w-0 flex-1 flex flex-col gap-0.5">
+          <span class="flex items-center justify-between gap-2">
+            <span class="truncate text-[12.5px] font-semibold leading-snug text-v2-text-text-base">{label}</span>
+            <Show when={meta?.category}>
+              {(cat) => (
+                <span
+                  class="shrink-0 rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.06em]"
+                  style={{
+                    background: `color-mix(in srgb, ${accent} 11%, transparent)`,
+                    color: accent,
+                  }}
+                >
+                  {cat()}
+                </span>
+              )}
+            </Show>
+          </span>
+          <span class="truncate text-[11.5px] leading-snug text-v2-text-text-muted">{tagline}</span>
+        </span>
+        <Show when={selected()}>
+          <span class="shrink-0 text-v2-icon-icon-accent">
+            <Icon name="check" size="small" />
+          </span>
+        </Show>
+      </MenuV2.Item>
+    )
+  }
+
+  return (
+    <Show when={props.agents.visible && props.agents.options.length > 0}>
+      <MenuV2 gutter={8} placement="top-start">
+        <TooltipV2
+          placement="top"
+          gutter={4}
+          value={
+            <>
+              {props.title}
+              <Show when={props.keybind.length > 0}>
+                <KeybindV2 keys={props.keybind} variant="neutral" />
+              </Show>
+            </>
+          }
+        >
+          <MenuV2.Trigger
+            as={ButtonV2}
+            variant="ghost-muted"
+            size="normal"
+            class="prompt-agent-trigger min-w-0 max-w-[180px] justify-start gap-1.5 ![font-weight:500] group"
+            data-action="prompt-agent"
+            data-control-type="popover"
+          >
+            <span
+              aria-hidden="true"
+              class="size-2 shrink-0 rounded-full transition-transform duration-150 group-hover:scale-110"
+              style={{
+                background: activeMeta()?.accent ?? "#0284c7",
+                "box-shadow": `0 0 0 2.5px color-mix(in srgb, ${activeMeta()?.accent ?? "#0284c7"} 22%, transparent)`,
+              }}
+            />
+            <span class="truncate leading-4">{formatAgentLabel(activeName())}</span>
+            <span class="-ml-0.5 -mr-0.5 flex shrink-0 opacity-70">
+              <Icon name="chevron-down" />
+            </span>
+          </MenuV2.Trigger>
+        </TooltipV2>
+        <MenuV2.Portal>
+          <MenuV2.Content class="prompt-agent-menu-content">
+            <Show when={grouped().featured.length > 0}>
+              <div class="px-2.5 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-v2-text-text-faint">
+                Premade Specialists
+              </div>
+              <For each={grouped().featured}>{(name) => renderItem(name)}</For>
+            </Show>
+            <Show when={grouped().rest.length > 0}>
+              <Show when={grouped().featured.length > 0}>
+                <MenuV2.Separator class="my-1.5" />
+              </Show>
+              <div class="px-2.5 pt-1 pb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-v2-text-text-faint">
+                Workspace & Custom Agents
+              </div>
+              <For each={grouped().rest}>{(name) => renderItem(name)}</For>
+            </Show>
+          </MenuV2.Content>
+        </MenuV2.Portal>
+      </MenuV2>
+    </Show>
+  )
+}
+
+function PromptInputV2SkillSubPills() {
+  const skills = useSkills()
+  const selected = createMemo(() => skills.selected())
+
+  return (
+    <Show when={selected().length > 0}>
+      <div class="prompt-skill-subpills" aria-label="Active skills and plugins">
+        <For each={selected()}>
+          {(item) => {
+            const isPlugin = () => item.kind === "plugin"
+            return (
+              <TooltipV2
+                placement="top"
+                gutter={6}
+                value={
+                  <div class="flex max-w-[260px] flex-col gap-0.5">
+                    <span class="font-semibold">
+                      /{item.slash} · {isPlugin() ? "Plugin" : "Skill"}
+                    </span>
+                    <span class="text-[11px] opacity-85">{item.tagline}</span>
+                  </div>
+                }
+              >
+                <span class="prompt-skill-subpill" data-kind={isPlugin() ? "plugin" : "skill"}>
+                  <span class="prompt-skill-subpill__dot" aria-hidden="true" />
+                  <span class="prompt-skill-subpill__name">{item.name}</span>
+                  <span class="prompt-skill-subpill__tag">{isPlugin() ? "PLUGIN" : "SKILL"}</span>
+                  <button
+                    type="button"
+                    class="prompt-skill-subpill__remove"
+                    aria-label={`Remove ${item.name}`}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      skills.detach(item.id)
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              </TooltipV2>
+            )
+          }}
+        </For>
+      </div>
+    </Show>
+  )
 }
 
 function PromptInputV2ModelControl(props: {
@@ -513,6 +771,11 @@ function PromptInputV2ModelControl(props: {
   onUnpaidClick: () => void
 }) {
   const shouldAnimate = createMemo<boolean>((previous) => previous ?? props.loading)
+  const activeVariantLabel = createMemo(() => {
+    const current = props.model.variant?.current?.()
+    if (!current || current === "default") return ""
+    return current.charAt(0).toUpperCase() + current.slice(1)
+  })
   const content = () => (
     <>
       <Show when={props.providerID}>
@@ -520,11 +783,17 @@ function PromptInputV2ModelControl(props: {
           <ProviderIcon
             id={providerID()}
             class="size-4 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity duration-150"
-            style={{ "will-change": "opacity", transform: "translateZ(0)" }}
           />
         )}
       </Show>
       <span class="truncate leading-4">{props.modelName}</span>
+      <Show when={activeVariantLabel()}>
+        {(label) => (
+          <span class="shrink-0 rounded bg-black/[0.05] px-1 py-0.5 text-[10px] font-medium leading-none text-text-weak">
+            {label()}
+          </span>
+        )}
+      </Show>
       <span class="-ml-0.5 -mr-1 flex shrink-0">
         <Icon name="chevron-down" />
       </span>
@@ -542,43 +811,25 @@ function PromptInputV2ModelControl(props: {
           </>
         }
       >
-        <Show
-          when={props.paid}
-          fallback={
+        <ModelSelectorPopoverV2
+          model={props.model}
+          trigger={(triggerProps) => (
             <ButtonV2
-              data-action="prompt-model"
-              data-control-type="dialog"
+              {...triggerProps}
               variant="ghost-muted"
               size="normal"
-              class="min-w-0 max-w-[220px] justify-start ![font-weight:440] group"
-              classList={{ "animate-in fade-in": shouldAnimate() }}
               style={{ height: "28px" }}
-              onClick={props.onUnpaidClick}
+              class="prompt-model-trigger min-w-0 max-w-[220px] shrink overflow-hidden justify-start ![font-weight:440] group"
+              classList={{ "animate-in fade-in": shouldAnimate() }}
+              data-action="prompt-model"
+              data-control-type="popover"
             >
               {content()}
             </ButtonV2>
-          }
-        >
-          <ModelSelectorPopoverV2
-            model={props.model}
-            trigger={(triggerProps) => (
-              <ButtonV2
-                {...triggerProps}
-                variant="ghost-muted"
-                size="normal"
-                style={{ height: "28px" }}
-                class="min-w-0 max-w-[220px] justify-start ![font-weight:440] group"
-                classList={{ "animate-in fade-in": shouldAnimate() }}
-                data-action="prompt-model"
-                data-control-type="popover"
-              >
-                {content()}
-              </ButtonV2>
-            )}
-            onClose={props.onClose}
-            onSync={props.onSync}
-          />
-        </Show>
+          )}
+          onClose={props.onClose}
+          onSync={props.onSync}
+        />
       </TooltipV2>
     </Show>
   )

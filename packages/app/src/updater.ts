@@ -15,3 +15,7 @@ export type UpdaterPlatform = {
   check(): Promise<UpdaterState>
   install(): Promise<void>
 }
+
+export function isAppUpdateRequired(state: UpdaterState | undefined): boolean {
+  return state?.status === "downloading" || state?.status === "ready" || state?.status === "installing"
+}

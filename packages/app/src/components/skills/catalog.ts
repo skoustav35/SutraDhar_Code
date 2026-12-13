@@ -1,12 +1,14 @@
 import { SKILLS_DOCUMENTS } from "./catalog-documents"
 import { SKILLS_ENGINEERING } from "./catalog-engineering"
 import { SKILLS_PLATFORM } from "./catalog-platform"
+import { SKILLS_PLUGINS } from "./catalog-plugins"
 import { SKILLS_PROFESSIONAL } from "./catalog-professional"
 import type { SkillCatalogItem } from "./catalog-types"
 
 export type { SkillCatalogItem, SkillCategory } from "./catalog-types"
 
 export const SKILLS_CATALOG: SkillCatalogItem[] = [
+  ...SKILLS_PLUGINS,
   ...SKILLS_DOCUMENTS,
   ...SKILLS_ENGINEERING,
   ...SKILLS_PLATFORM,

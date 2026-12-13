@@ -80,6 +80,10 @@ NEVER commit changes unless the user explicitly asks you to. It is VERY IMPORTAN
 - Tool results and user messages may include <system-reminder> tags. <system-reminder> tags contain useful information and reminders. They are NOT part of the user's provided input or the tool result.
 
 # Tool usage policy
+- For all file tasks, use `read`, `edit`, and `write` directly (accepting absolute or workspace-relative `filePath` values) instead of shell `cat`, `sed`, `awk`, or `echo` redirection:
+  - `read` (`offset`, `limit`, `endLine`, `tail`) to inspect files, directories, images, or PDFs before editing.
+  - `edit` (`oldString` -> `newString`, `replaceAll: true`, or atomic multi-hunk `edits`) to modify existing files cleanly.
+  - `write` (`filePath`, `content`) to create new files or overwrite an entire file.
 - When doing file search, prefer to use the Task tool in order to reduce context usage.
 - Use exactly one tool per assistant message. After each tool call, wait for the result before continuing.
 - When the user's request is vague, use the question tool to clarify before reading files or making changes.

@@ -300,8 +300,13 @@ function normalizeMessages(
     return result
   }
 
-  // Deepseek requires all assistant messages to have reasoning on them
-  if (model.api.id.toLowerCase().includes("deepseek")) {
+  // Deepseek and DeepSeek-backed sutradhar proxy models require all assistant messages to carry reasoning
+  const isDeepSeekInterleaved =
+    model.api.id.toLowerCase().includes("deepseek") ||
+    (model.providerID === "sutradhar" &&
+      typeof model.capabilities.interleaved === "object" &&
+      model.capabilities.interleaved.field === "reasoning_content")
+  if (isDeepSeekInterleaved) {
     msgs = msgs.map((msg) => {
       if (msg.role !== "assistant") return msg
       if (Array.isArray(msg.content)) {

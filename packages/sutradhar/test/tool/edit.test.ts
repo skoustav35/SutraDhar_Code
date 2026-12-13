@@ -4,6 +4,7 @@ import fs from "fs/promises"
 import { LayerNode } from "@sutradhar/core/effect/layer-node"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { EditTool } from "../../src/tool/edit"
+import { normalizeToolArgs } from "../../src/tool/tool"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { LSP } from "@/lsp/lsp"
 import { FSUtil } from "@sutradhar/core/fs-util"
@@ -568,6 +569,138 @@ describe("tool.edit", () => {
         ])
 
         expect(yield* load(filepath)).toBe("top = 1\nmiddle = keep\nbottom = 2\n")
+      }),
+    )
+  })
+
+  describe("full-suite atomic multi-edits and diagnostics", () => {
+    it.instance("applies multiple non-contiguous edits atomically", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "multi.ts")
+        yield* put(filepath, "const a = 1\nconst b = 2\nconst c = 3\n")
+
+        const result = yield* run({
+          filePath: filepath,
+          edits: [
+            { oldString: "const a = 1", newString: "const a = 10" },
+            { oldString: "const c = 3", newString: "const c = 30" },
+          ],
+        })
+
+        expect(result.output).toContain("Edit applied successfully")
+        expect(result.output).toContain("2 edits")
+        expect(yield* load(filepath)).toBe("const a = 10\nconst b = 2\nconst c = 30\n")
+        expect(result.metadata.filediff).toMatchObject({
+          file: filepath,
+          status: "modified",
+          additions: 2,
+          deletions: 2,
+        })
+      }),
+    )
+
+    it.instance("leaves file untouched when a later hunk in edits fails", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "atomic-fail.ts")
+        const original = "const first = 1\nconst second = 2\n"
+        yield* put(filepath, original)
+
+        const err = yield* fail({
+          filePath: filepath,
+          edits: [
+            { oldString: "const first = 1", newString: "const first = 99" },
+            { oldString: "const missing = 0", newString: "const missing = 1" },
+          ],
+        })
+
+        expect(err.message).toContain("Edit #2 failed")
+        expect(yield* load(filepath)).toBe(original)
+      }),
+    )
+
+    it.instance("includes line number hints on multiple matches and closest match hint on miss", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "hints.ts")
+        yield* put(
+          filepath,
+          ["const alphaBetaGamma = 1", "function run() {", "  return 1", "}", "function test() {", "  return 1", "}"].join(
+            "\n",
+          ),
+        )
+
+        const multiErr = yield* fail({
+          filePath: filepath,
+          oldString: "return 1",
+          newString: "return 2",
+        })
+        expect(multiErr.message).toContain("lines 3, 6")
+
+        const missErr = yield* fail({
+          filePath: filepath,
+          oldString: "const alphaBetaDelta = 1",
+          newString: "const alphaBetaDelta = 2",
+        })
+        expect(missErr.message).toContain("Closest match near line 1:")
+      }),
+    )
+
+    it.instance("normalizes snake_case aliases, null optionals, and stringified numbers via Tool.wrap", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "aliased.ts")
+        yield* put(filepath, "const value = 1\n")
+
+        const tool = yield* init()
+        const result = yield* tool.execute(
+          {
+            file_path: filepath,
+            old_string: "const value = 1",
+            new_string: "const value = 2",
+            replace_all: null,
+            edits: [],
+          } as unknown as Tool.InferParameters<typeof EditTool>,
+          ctx,
+        )
+
+        expect(result.output).toContain("Edit applied successfully")
+        expect(yield* load(filepath)).toBe("const value = 2\n")
+
+        expect(
+          normalizeToolArgs("read", {
+            file_path: filepath,
+            offset: "1",
+            end_line: "5",
+            limit: null,
+          }),
+        ).toEqual({
+          filePath: filepath,
+          offset: 1,
+          endLine: 5,
+        })
+
+        expect(
+          normalizeToolArgs("read", {
+            filePath: filepath,
+            offset: 1,
+            tail: "20",
+          }),
+        ).toEqual({
+          filePath: filepath,
+          tail: 20,
+        })
+
+        expect(
+          normalizeToolArgs("write", {
+            path: filepath,
+            contents: "export const ok = true\n",
+          }),
+        ).toEqual({
+          filePath: filepath,
+          content: "export const ok = true\n",
+        })
       }),
     )
   })

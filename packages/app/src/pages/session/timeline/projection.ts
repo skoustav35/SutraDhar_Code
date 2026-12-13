@@ -14,6 +14,8 @@ export function createTimelineProjection(input: {
   status: Accessor<SessionStatus>
   showReasoningSummaries: Accessor<boolean>
   inlineComments: Accessor<boolean>
+  includeSponsored?: Accessor<boolean>
+  sponsoredCooldown?: Accessor<number>
 }) {
   const messageByID = createMemo(() => new Map(input.messages().map((message) => [message.id, message] as const)))
   const assistantMessagesByParent = createMemo(() => {
@@ -38,6 +40,12 @@ export function createTimelineProjection(input: {
       input.status().type,
       input.inlineComments(),
       input.userMessages(),
+      input.includeSponsored
+        ? {
+            includeSponsored: input.includeSponsored(),
+            sponsoredCooldown: input.sponsoredCooldown?.(),
+          }
+        : undefined,
     ),
   )
   const activeMessageID = createMemo(() => projection().activeMessageID)

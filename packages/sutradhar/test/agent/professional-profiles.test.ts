@@ -10,15 +10,32 @@ describe("professional agent profiles", () => {
     )
   })
 
-  test("computer use remains approval-first and read-only", () => {
+  test("all professional profiles allow fundamental read and edit tools", () => {
+    for (const profile of PROFESSIONAL_AGENT_PROFILES) {
+      expect(profile.permission.edit).toBe("allow")
+      expect(profile.permission.glob).toBe("allow")
+      expect(profile.permission.grep).toBe("allow")
+      expect(profile.permission.read).toEqual({
+        "*": "allow",
+        "*.env": "ask",
+        "*.env.*": "ask",
+        "*.env.example": "allow",
+      })
+      expect(profile.prompt).toContain("read")
+      expect(profile.prompt).toContain("write")
+      expect(profile.prompt).toContain("edit")
+    }
+  })
+
+  test("computer use keeps credential guardrails while enabling fundamental tools", () => {
     const profile = professionalProfile("computer")
-    expect(profile?.permission["computer_*"]).toBe("ask")
-    expect(profile?.permission["browser_*"]).toBe("ask")
+    expect(profile?.permission["computer_*"]).toBe("allow")
+    expect(profile?.permission["browser_*"]).toBe("allow")
     expect(profile?.permission.bash).toBeUndefined()
-    expect(profile?.permission.edit).toBeUndefined()
+    expect(profile?.permission.edit).toBe("allow")
     expect(profile?.prompt).toContain("Never enter passwords, tokens, or one-time codes")
 
-    expect(professionalProfile("browser")?.permission["browser_*"]).toBe("ask")
-    expect(professionalProfile("desktop")?.permission["desktop_*"]).toBe("ask")
+    expect(professionalProfile("browser")?.permission["browser_*"]).toBe("allow")
+    expect(professionalProfile("desktop")?.permission["desktop_*"]).toBe("allow")
   })
 })

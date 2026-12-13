@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
+import { ChatStore } from "@sutradhar/core/chat-store"
 import { Database } from "@sutradhar/core/database/database"
 import { InstallationVersion } from "@sutradhar/core/installation/version"
 import { Location } from "@sutradhar/core/location"
@@ -11,6 +12,10 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstab
 
 function safeDirectory(candidate?: string | null) {
   if (!candidate) return process.cwd()
+  if (ChatStore.isChatDirectory(candidate)) {
+    if (!existsSync(candidate)) mkdirSync(candidate, { recursive: true })
+    return candidate
+  }
   if (existsSync(candidate)) return candidate
   return process.cwd()
 }

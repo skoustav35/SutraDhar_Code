@@ -3,7 +3,7 @@ import { createSimpleContext } from "@sutradhar/ui/context"
 import { createStore, produce } from "solid-js/store"
 import { Persist, persisted, removePersisted, draftPersistedKeys } from "@/utils/persist"
 import { ServerConnection, useServer } from "./server"
-import { createEffect, getOwner, onCleanup, startTransition } from "solid-js"
+import { createEffect, createSignal, getOwner, onCleanup, startTransition } from "solid-js"
 import { useLocation, useNavigate, useParams } from "@solidjs/router"
 import { usePlatform } from "./platform"
 import { uuid } from "@/utils/uuid"
@@ -38,6 +38,8 @@ export type TabInfo = {
 type RecentTab = {
   key?: string
 }
+
+export type TabTransitionDirection = "forward" | "backward" | "none"
 
 export const draftHref = (draftID: string) => `/new-session?draftId=${encodeURIComponent(draftID)}`
 
@@ -76,6 +78,41 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     const closing = new Set<string>()
     let recentWrite = 0
     let recentValue: string | undefined
+    let lastTransitionKey: string | undefined
+    const [transition, setTransition] = createSignal<{ direction: TabTransitionDirection; seq: number }>({
+      direction: "none",
+      seq: 0,
+    })
+
+    const recordTabTransition = (nextKey: string | undefined) => {
+      if (!nextKey) {
+        lastTransitionKey = undefined
+        return
+      }
+      if (nextKey === lastTransitionKey) return
+      const prevIndex = lastTransitionKey ? store.findIndex((item) => tabKey(item) === lastTransitionKey) : -1
+      const nextIndex = store.findIndex((item) => tabKey(item) === nextKey)
+      const direction: TabTransitionDirection =
+        prevIndex !== -1 && nextIndex !== -1 && prevIndex !== nextIndex
+          ? nextIndex > prevIndex
+            ? "forward"
+            : "backward"
+          : "none"
+      lastTransitionKey = nextKey
+      setTransition((current) => ({ direction, seq: current.seq + 1 }))
+    }
+
+    createEffect(() => {
+      const pathname = location.pathname
+      const search = location.search
+      const href = `${pathname}${search}`
+      const matched = store.find((item) => tabHref(item) === href || (item.type === "session" && tabHref(item) === pathname))
+      if (matched) {
+        recordTabTransition(tabKey(matched))
+      } else if (pathname === "/") {
+        lastTransitionKey = undefined
+      }
+    })
 
     const recentKey = () => (recentWrite ? recentValue : recent.key)
 
@@ -148,7 +185,9 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
 
     const navigateTab = (tab: Tab) => {
       const href = tabHref(tab)
-      setRecentKey(tabKey(tab))
+      const key = tabKey(tab)
+      recordTabTransition(key)
+      setRecentKey(key)
       navigate(href)
     }
 
@@ -182,12 +221,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         const existing = store.find((item) => tabKey(item) === tabKey(next))
         if (existing) return existing
         void startTransition(() => {
-          setStore(
-            produce((tabs) => {
-              if (tabs.some((item) => tabKey(item) === tabKey(next))) return
-              tabs.push(next)
-            }),
-          )
+          setStore(() => [next])
         })
         return next
       },
@@ -209,15 +243,17 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       async newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string, model?: PromptModel) {
         const draftID = uuid()
         const tab = { type: "draft" as const, draftID, ...draft }
+        const staleDrafts = store.filter((item): item is DraftTab => item.type === "draft")
         memory.ensure(tabKey(tab), "prompt", () => createDraftPromptSession(draftID, { prompt, model }))
         await startTransition(() => {
-          setStore(
-            produce((tabs) => {
-              tabs.push(tab)
-            }),
-          )
+          setStore(() => [tab])
           navigate(draftHref(draftID))
         })
+        for (const stale of staleDrafts) {
+          memory.remove(tabKey(stale))
+          removeInfo(tabKey(stale))
+          removeDraftPersisted(stale.draftID)
+        }
         return tab
       },
       updateDraft(draftID: string, draft: Partial<Omit<DraftTab, "type" | "draftID">>) {
@@ -380,6 +416,14 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       },
     }
 
-    return { ...actions, store, info, ready, recentReady }
+    return {
+      ...actions,
+      store,
+      info,
+      ready,
+      recentReady,
+      transitionDirection: () => transition().direction,
+      transitionSeq: () => transition().seq,
+    }
   },
 })

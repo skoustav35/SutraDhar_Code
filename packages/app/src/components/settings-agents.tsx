@@ -6,9 +6,11 @@ import { Switch } from "@sutradhar/ui/switch"
 import { useLanguage } from "@/context/language"
 import { useModels } from "@/context/models"
 import { useServerSync } from "@/context/server-sync"
+import { PREMADE_AGENTS, type PremadeAgentMeta } from "@/utils/premade-agents"
 import { showToast } from "@/utils/toast"
 
 type AgentMode = "primary" | "subagent" | "all"
+type AgentTab = "all" | "premade" | "custom"
 
 type AgentConfigLike = {
   description?: string
@@ -36,7 +38,7 @@ const NAME_PATTERN = /^[a-z0-9][a-z0-9-_]*$/
 const blankDraft = (): AgentDraft => ({
   name: "",
   description: "",
-  mode: "subagent",
+  mode: "primary",
   model: "",
   prompt: "",
   steps: "",
@@ -44,16 +46,14 @@ const blankDraft = (): AgentDraft => ({
 })
 
 const primaryButtonClass =
-  "settings-agents-primary-button inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0284c7] to-[#2563eb] px-3 py-1.5 text-[12px] font-semibold text-white shadow-[0_4px_14px_-2px_rgba(2,132,199,0.35)] transition hover:brightness-105 disabled:cursor-default disabled:opacity-60"
+  "settings-agents-primary-button inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-[12px] font-semibold text-white disabled:cursor-default disabled:opacity-55"
 
 const ghostButtonClass =
-  "settings-agents-ghost-button inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#bae6fd] bg-white/70 px-3 py-1.5 text-[12px] font-semibold text-[#0369a1] transition hover:border-[#38bdf8] dark:border-[#0ea5e9]/30 dark:bg-[#0f172a]/60 dark:text-[#7dd3fc]"
+  "settings-agents-ghost-button inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-semibold"
 
-const fieldClass =
-  "settings-agents-field w-full rounded-xl border border-[#e2e8f0] bg-white/80 px-3 py-2 text-[12.5px] text-text-strong outline-none transition focus:border-[#38bdf8] dark:border-[#1e293b] dark:bg-[#0f172a]/70"
+const fieldClass = "settings-agents-field w-full rounded-xl border px-3 py-2 text-[12.5px] outline-none"
 
-const labelClass =
-  "settings-agents-field-label text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0369a1] dark:text-[#7dd3fc]"
+const labelClass = "settings-agents-field-label text-[10.5px] font-bold uppercase tracking-[0.12em]"
 
 const Field: Component<{ label: string; hint?: string; children: JSX.Element }> = (props) => {
   return (
@@ -61,7 +61,9 @@ const Field: Component<{ label: string; hint?: string; children: JSX.Element }> 
       <span class={labelClass}>{props.label}</span>
       {props.children}
       <Show when={props.hint}>
-        <span class="text-[11px] text-text-subtle">{props.hint}</span>
+        <span class="text-[11px]" style={{ color: "var(--settings-ink-faint)" }}>
+          {props.hint}
+        </span>
       </Show>
     </label>
   )
@@ -74,6 +76,7 @@ export const SettingsAgents: Component = () => {
 
   const [ui, setUI] = createStore<{
     view: "list" | "form"
+    tab: AgentTab
     query: string
     original?: string
     draft: AgentDraft
@@ -82,6 +85,7 @@ export const SettingsAgents: Component = () => {
     removing?: string
   }>({
     view: "list",
+    tab: "all",
     query: "",
     draft: blankDraft(),
     saving: false,
@@ -92,6 +96,21 @@ export const SettingsAgents: Component = () => {
       .filter((entry): entry is [string, AgentConfigLike] => !!entry[1])
       .sort((a, b) => a[0].localeCompare(b[0])),
   )
+
+  const configuredMap = createMemo(() => new Map(configured()))
+
+  const filteredPremade = createMemo(() => {
+    const query = ui.query.trim().toLocaleLowerCase()
+    const base = PREMADE_AGENTS.filter(
+      (item) => item.featured || item.category === "Automation" || item.category === "Review",
+    )
+    if (!query) return base
+    return base.filter((item) =>
+      [item.name, item.label, item.tagline, item.description, item.category].some((value) =>
+        value.toLocaleLowerCase().includes(query),
+      ),
+    )
+  })
 
   const filteredConfigured = createMemo(() => {
     const query = ui.query.trim().toLocaleLowerCase()
@@ -105,8 +124,8 @@ export const SettingsAgents: Component = () => {
   })
 
   const modeOptions = createMemo<Array<{ id: AgentMode | ""; label: string }>>(() => [
-    { id: "subagent", label: language.t("settings.agents.mode.subagent") },
     { id: "primary", label: language.t("settings.agents.mode.primary") },
+    { id: "subagent", label: language.t("settings.agents.mode.subagent") },
     { id: "all", label: language.t("settings.agents.mode.all") },
     { id: "", label: language.t("common.default") },
   ])
@@ -124,6 +143,25 @@ export const SettingsAgents: Component = () => {
       view: "form",
       original: undefined,
       draft: blankDraft(),
+      error: undefined,
+      saving: false,
+    })
+  }
+
+  const openCustomizePremade = (meta: PremadeAgentMeta) => {
+    const existing = configuredMap().get(meta.name)
+    setUI({
+      view: "form",
+      original: existing ? meta.name : undefined,
+      draft: {
+        name: existing ? meta.name : `${meta.name}-custom`,
+        description: existing?.description ?? meta.description,
+        mode: existing?.mode ?? meta.mode,
+        model: existing?.model ?? "",
+        prompt: existing?.prompt ?? meta.starterPrompt,
+        steps: existing?.steps === undefined ? "" : String(existing.steps),
+        disabled: existing?.disable === true,
+      },
       error: undefined,
       saving: false,
     })
@@ -186,6 +224,11 @@ export const SettingsAgents: Component = () => {
           },
         },
       })
+      showToast({
+        variant: "success",
+        title: `Agent "${name}" saved`,
+        description: "Available immediately in the chat pill agent selector.",
+      })
       closeForm()
     } catch (error) {
       showToast({
@@ -198,13 +241,13 @@ export const SettingsAgents: Component = () => {
     }
   }
 
-  const remove = async (name: string, config: AgentConfigLike) => {
+  const toggleDisable = async (name: string, config: AgentConfigLike) => {
     if (ui.removing) return
     setUI("removing", name)
     try {
       await serverSync().updateConfig({
         agent: {
-          [name]: { ...config, disable: true },
+          [name]: { ...config, disable: !(config.disable === true) },
         },
       })
     } catch (error) {
@@ -218,170 +261,297 @@ export const SettingsAgents: Component = () => {
     }
   }
 
+  const showPremade = () => ui.tab === "all" || ui.tab === "premade"
+  const showCustom = () => ui.tab === "all" || ui.tab === "custom"
+
   return (
-    <div class="settings-agents-page flex flex-col h-full overflow-y-auto no-scrollbar px-4 pb-12 sm:px-10">
+    <div class="settings-agents-page flex h-full flex-col overflow-y-auto px-4 pb-12 no-scrollbar sm:px-9">
       <Show
         when={ui.view === "form"}
         fallback={
           <div class="settings-agents-view settings-agents-view-list mx-auto flex w-full max-w-[920px] flex-col gap-6 pt-6">
-            <div class="settings-agents-header flex flex-wrap items-end justify-between gap-5">
-              <div class="settings-agents-heading min-w-0">
-                <div class="settings-agents-eyebrow inline-flex items-center gap-1.5 rounded-full border border-[#7dd3fc] bg-[#e0f2fe] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#0369a1] dark:border-[#0ea5e9]/40 dark:bg-[#0c4a6e]/50 dark:text-[#7dd3fc]">
-                  ✦ {language.t("settings.agents.title")}
+            {/* Hero Header */}
+            <div class="settings-agents-header flex flex-wrap items-end justify-between gap-4">
+              <div class="settings-agents-heading min-w-0 flex-1">
+                <div class="settings-agents-eyebrow inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em]">
+                  <Icon name="subagent" class="size-3" />
+                  <span>Agent Studio</span>
                 </div>
-                <h2 class="settings-agents-title mt-2 text-[24px] font-semibold tracking-[-0.03em] text-text-strong">
+                <h2 class="settings-agents-title mt-2.5 text-[24px] font-semibold tracking-[-0.03em]">
                   {language.t("settings.agents.title")}
                 </h2>
-                <p class="settings-agents-intro mt-1 max-w-[560px] text-[13px] leading-relaxed text-text-weak">
-                  {language.t("settings.agents.intro")}
+                <p class="settings-agents-intro mt-1 max-w-[580px] text-[13px] leading-relaxed">
+                  Pick from polished built-in specialists right from the chat pill, or craft custom agents with tailored prompts and models.
                 </p>
               </div>
-              <div class="settings-agents-toolbar flex w-full flex-col gap-2.5 sm:w-auto sm:min-w-[340px] sm:flex-row sm:items-center">
-                <div class="settings-agents-search-wrap relative min-w-0 flex-1">
-                  <Icon
-                    name="magnifying-glass"
-                    class="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-text-subtle"
-                  />
-                  <input
-                    type="search"
-                    value={ui.query}
-                    onInput={(event) => setUI("query", event.currentTarget.value)}
-                    placeholder={language.t("common.search.placeholder")}
-                    aria-label={language.t("common.search.placeholder")}
-                    class="settings-agents-search w-full rounded-xl border border-[#e2e8f0] bg-white/80 py-2 pl-9 pr-9 text-[12.5px] text-text-strong outline-none transition focus:border-[#38bdf8] dark:border-[#1e293b] dark:bg-[#0f172a]/70"
-                  />
-                  <Show when={ui.query}>
-                    <button
-                      type="button"
-                      class="settings-agents-search-clear absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-lg text-text-subtle transition hover:bg-[#e0f2fe] hover:text-[#0369a1] dark:hover:bg-[#082f49] dark:hover:text-[#7dd3fc]"
-                      aria-label={language.t("common.clear")}
-                      title={language.t("common.clear")}
-                      onClick={() => setUI("query", "")}
-                    >
-                      <Icon name="close-small" class="size-3.5" />
-                    </button>
-                  </Show>
-                </div>
-                <button type="button" class={`${primaryButtonClass} settings-agents-add-button`} onClick={openCreate}>
-                  <Icon name="plus-small" class="size-3.5" />
-                  {language.t("settings.agents.add")}
-                </button>
+              <button type="button" class={`${primaryButtonClass} settings-agents-add-button`} onClick={openCreate}>
+                <Icon name="plus-small" class="size-4" />
+                <span>{language.t("settings.agents.add")}</span>
+              </button>
+            </div>
+
+            {/* Filter Tabs + Search Bar */}
+            <div class="settings-agents-bar">
+              <div class="settings-agents-tabs" role="tablist">
+                {(
+                  [
+                    { id: "all" as const, label: "All", count: filteredPremade().length + configured().length },
+                    { id: "premade" as const, label: "Premade", count: filteredPremade().length },
+                    { id: "custom" as const, label: "Custom", count: configured().length },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    data-selected={ui.tab === item.id ? "true" : undefined}
+                    aria-selected={ui.tab === item.id}
+                    onClick={() => setUI("tab", item.id)}
+                    class="settings-agents-tab"
+                  >
+                    <span>{item.label}</span>
+                    <span class="settings-agents-tab-count">{item.count}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div class="settings-agents-search-wrap relative min-w-[220px] flex-1 sm:max-w-[300px]">
+                <Icon
+                  name="magnifying-glass"
+                  class="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2"
+                  style={{ color: "var(--settings-ink-faint)" }}
+                />
+                <input
+                  type="search"
+                  value={ui.query}
+                  onInput={(event) => setUI("query", event.currentTarget.value)}
+                  placeholder={language.t("common.search.placeholder")}
+                  aria-label={language.t("common.search.placeholder")}
+                  class="settings-agents-search w-full rounded-xl border py-1.5 pl-9 pr-8 text-[12.5px] outline-none"
+                />
+                <Show when={ui.query}>
+                  <button
+                    type="button"
+                    class="settings-agents-search-clear absolute right-1.5 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-lg"
+                    aria-label={language.t("common.clear")}
+                    title={language.t("common.clear")}
+                    onClick={() => setUI("query", "")}
+                  >
+                    <Icon name="close-small" class="size-3.5" />
+                  </button>
+                </Show>
               </div>
             </div>
 
-            <Show
-              when={filteredConfigured().length > 0}
-              fallback={
-                <div class="settings-agents-empty flex flex-col items-center justify-center rounded-[22px] border border-dashed border-[#bae6fd] bg-white/60 px-6 py-14 text-center dark:border-[#0ea5e9]/30 dark:bg-[#0f172a]/50">
-                  <div class="settings-agents-empty-icon flex size-11 items-center justify-center rounded-2xl bg-[#e0f2fe] text-[#0284c7] dark:bg-[#082f49] dark:text-[#7dd3fc]">
-                    <Icon name="subagent" class="size-5" />
-                  </div>
-                  <p class="settings-agents-empty-copy mt-4 max-w-[320px] text-[12.5px] leading-relaxed text-text-weak">
-                    {language.t("settings.agents.empty")}
-                  </p>
-                  <Show
-                    when={ui.query}
-                    fallback={
-                      <button type="button" class={`${primaryButtonClass} settings-agents-empty-action mt-5`} onClick={openCreate}>
-                        <Icon name="plus-small" class="size-3.5" />
-                        {language.t("settings.agents.add")}
-                      </button>
-                    }
+            {/* Premade Specialists Grid */}
+            <Show when={showPremade() && filteredPremade().length > 0}>
+              <section class="flex flex-col gap-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <h3
+                    class="text-[11px] font-bold uppercase tracking-[0.12em]"
+                    style={{ color: "var(--settings-ink-soft)" }}
                   >
-                    <button
-                      type="button"
-                      class={`${ghostButtonClass} settings-agents-empty-action mt-5`}
-                      onClick={() => setUI("query", "")}
-                    >
-                      {language.t("common.clear")}
-                    </button>
-                  </Show>
+                    Premade Specialists · Ready in Chat Pill
+                  </h3>
+                  <span class="text-[11px]" style={{ color: "var(--settings-ink-faint)" }}>
+                    Click Customize to create your own variant
+                  </span>
                 </div>
-              }
-            >
-              <div class="settings-agents-list flex flex-col gap-3">
-                <For each={filteredConfigured()}>
-                  {([name, config], index) => (
-                    <article
-                      class="settings-agents-card settings-agents-card-enter flex flex-col gap-4 rounded-[20px] border border-[#e2e8f0] bg-white/75 p-4 shadow-[0_8px_24px_-16px_rgba(2,132,199,0.45)] backdrop-blur-sm transition hover:-translate-y-0.5 hover:border-[#7dd3fc] dark:border-[#1e293b] dark:bg-[#0f172a]/60 dark:hover:border-[#0ea5e9]/50 sm:p-5"
-                      data-settings-entry-index={index()}
-                    >
-                      <div class="settings-agents-card-main flex min-w-0 flex-1 items-start gap-3">
-                        <div
-                          classList={{
-                            "settings-agents-status-dot mt-1.5 size-2 shrink-0 rounded-full bg-[#22c55e] shadow-[0_0_0_4px_rgba(34,197,94,0.12)]": config.disable !== true,
-                            "settings-agents-status-dot mt-1.5 size-2 shrink-0 rounded-full bg-[#f59e0b] shadow-[0_0_0_4px_rgba(245,158,11,0.12)]": config.disable === true,
-                          }}
-                          aria-hidden="true"
-                        />
-                        <div class="min-w-0 flex-1">
-                          <div class="flex flex-wrap items-center gap-2">
-                            <span class="settings-agents-card-name truncate font-mono text-[13.5px] font-semibold text-text-strong">{name}</span>
-                            <span class="settings-agents-card-mode rounded-full bg-[#f0f9ff] px-2 py-0.5 text-[10.5px] font-medium text-[#0369a1] dark:bg-[#082f49]/70 dark:text-[#7dd3fc]">
-                              {modeOptions().find((option) => option.id === (config.mode ?? ""))?.label ?? language.t("common.default")}
-                            </span>
-                            <Show when={config.disable}>
-                              <span class="settings-agents-card-status rounded-full border border-[#fecaca] px-2 py-0.5 text-[10.5px] font-semibold text-[#b91c1c] dark:border-[#7f1d1d] dark:text-[#fca5a5]">
-                                {language.t("settings.agents.disabled")}
+                <div class="settings-premade-grid">
+                  <For each={filteredPremade()}>
+                    {(agent) => (
+                      <article class="settings-premade-card">
+                        <div class="flex items-start gap-3">
+                          <div
+                            class="flex size-9.5 shrink-0 items-center justify-center rounded-xl"
+                            style={{
+                              background: `color-mix(in srgb, ${agent.accent} 14%, transparent)`,
+                              border: `1px solid color-mix(in srgb, ${agent.accent} 28%, transparent)`,
+                              color: agent.accent,
+                            }}
+                          >
+                            <Icon name="subagent" class="size-4.5" />
+                          </div>
+                          <div class="min-w-0 flex-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <h4
+                                class="truncate text-[14px] font-semibold tracking-[-0.01em]"
+                                style={{ color: "var(--settings-ink)" }}
+                              >
+                                {agent.label}
+                              </h4>
+                              <span class="settings-premade-category">{agent.category}</span>
+                            </div>
+                            <div class="mt-0.5 font-mono text-[11px]" style={{ color: "var(--settings-ink-faint)" }}>
+                              @{agent.name}
+                            </div>
+                            <p
+                              class="mt-2 line-clamp-2 text-[12px] leading-relaxed"
+                              style={{ color: "var(--settings-ink-soft)" }}
+                            >
+                              {agent.description}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div class="settings-premade-footer">
+                          <span class="settings-pill-ok">
+                            <span class="size-1.5 rounded-full bg-current" />
+                            <span>Built-in · Ready</span>
+                          </span>
+                          <button
+                            type="button"
+                            class={`${ghostButtonClass} !py-1 !px-2.5 !text-[11.5px]`}
+                            onClick={() => openCustomizePremade(agent)}
+                          >
+                            <Icon name="edit" class="size-3" />
+                            <span>Customize</span>
+                          </button>
+                        </div>
+                      </article>
+                    )}
+                  </For>
+                </div>
+              </section>
+            </Show>
+
+            {/* Custom Agents Section */}
+            <Show when={showCustom()}>
+              <section class="flex flex-col gap-3">
+                <div class="flex items-center justify-between px-1">
+                  <h3
+                    class="text-[11px] font-bold uppercase tracking-[0.12em]"
+                    style={{ color: "var(--settings-ink-soft)" }}
+                  >
+                    Custom Configured Agents
+                  </h3>
+                  <span class="text-[11px]" style={{ color: "var(--settings-ink-faint)" }}>
+                    {filteredConfigured().length} configured
+                  </span>
+                </div>
+
+                <Show
+                  when={filteredConfigured().length > 0}
+                  fallback={
+                    <div class="settings-agents-empty flex flex-col items-center justify-center rounded-[22px] border border-dashed px-6 py-11 text-center">
+                      <div class="settings-agents-empty-icon flex size-11 items-center justify-center rounded-2xl">
+                        <Icon name="subagent" class="size-5" style={{ color: "var(--settings-accent)" }} />
+                      </div>
+                      <p class="settings-agents-empty-copy mt-3.5 max-w-[360px] text-[12.5px] leading-relaxed">
+                        {ui.query ? "No custom agents match your search." : language.t("settings.agents.empty")}
+                      </p>
+                      <Show
+                        when={ui.query}
+                        fallback={
+                          <button type="button" class={`${primaryButtonClass} mt-4`} onClick={openCreate}>
+                            <Icon name="plus-small" class="size-3.5" />
+                            <span>{language.t("settings.agents.add")}</span>
+                          </button>
+                        }
+                      >
+                        <button type="button" class={`${ghostButtonClass} mt-4`} onClick={() => setUI("query", "")}>
+                          {language.t("common.clear")}
+                        </button>
+                      </Show>
+                    </div>
+                  }
+                >
+                  <div class="settings-agents-list flex flex-col gap-3">
+                    <For each={filteredConfigured()}>
+                      {([name, config], index) => (
+                        <article
+                          class="settings-agents-card settings-agents-card-enter flex flex-col gap-3.5 rounded-[20px] border p-4 sm:p-5"
+                          data-settings-entry-index={index()}
+                        >
+                          <div class="settings-agents-card-main flex min-w-0 flex-1 items-start gap-3">
+                            <div
+                              class="settings-agents-status-dot mt-1.5 size-2 shrink-0 rounded-full"
+                              style={{
+                                background: config.disable === true ? "#f59e0b" : "#22c55e",
+                                "box-shadow":
+                                  config.disable === true
+                                    ? "0 0 0 4px rgba(245, 158, 11, 0.14)"
+                                    : "0 0 0 4px rgba(34, 197, 94, 0.14)",
+                              }}
+                              aria-hidden="true"
+                            />
+                            <div class="min-w-0 flex-1">
+                              <div class="flex flex-wrap items-center gap-2">
+                                <span class="settings-agents-card-name truncate font-mono text-[13.5px] font-semibold">
+                                  @{name}
+                                </span>
+                                <span class="settings-agents-card-mode rounded-full px-2 py-0.5 text-[10.5px] font-semibold">
+                                  {modeOptions().find((option) => option.id === (config.mode ?? ""))?.label ??
+                                    language.t("common.default")}
+                                </span>
+                                <Show when={config.disable}>
+                                  <span class="settings-agents-card-status rounded-full border px-2 py-0.5 text-[10.5px] font-semibold">
+                                    {language.t("settings.agents.disabled")}
+                                  </span>
+                                </Show>
+                              </div>
+                              <Show when={config.description || config.model}>
+                                <p class="settings-agents-card-description mt-1.5 truncate text-[12px]">
+                                  {config.description || config.model}
+                                </p>
+                              </Show>
+                            </div>
+                          </div>
+
+                          <div class="settings-agents-card-meta flex flex-wrap items-center gap-1.5 border-t pt-3 text-[10.5px]">
+                            <Show when={config.model}>
+                              <span class="settings-agents-meta-chip inline-flex max-w-full items-center gap-1 rounded-lg px-2 py-1 font-mono">
+                                <Icon name="models" class="size-3" />
+                                <span class="truncate">{config.model}</span>
+                              </span>
+                            </Show>
+                            <Show when={config.steps !== undefined}>
+                              <span class="settings-agents-meta-chip inline-flex items-center gap-1 rounded-lg px-2 py-1">
+                                <Icon name="checklist" class="size-3" />
+                                <span>{config.steps} steps</span>
+                              </span>
+                            </Show>
+                            <Show when={config.prompt}>
+                              <span class="settings-agents-meta-chip inline-flex items-center gap-1 rounded-lg px-2 py-1">
+                                <Icon name="prompt" class="size-3" />
+                                <span>Custom prompt</span>
                               </span>
                             </Show>
                           </div>
-                          <Show when={config.description || config.model}>
-                            <p class="settings-agents-card-description mt-1.5 truncate text-[12px] text-text-weak">
-                              {config.description || config.model}
-                            </p>
-                          </Show>
-                        </div>
-                      </div>
 
-                      <div class="settings-agents-card-meta flex flex-wrap items-center gap-1.5 border-t border-[#e2e8f0]/80 pt-3 text-[10.5px] text-text-subtle dark:border-[#1e293b]">
-                        <Show when={config.model}>
-                          <span class="settings-agents-meta-chip inline-flex max-w-full items-center gap-1 rounded-lg bg-[#f8fafc] px-2 py-1 font-mono dark:bg-[#111827]">
-                            <Icon name="models" class="size-3" />
-                            <span class="truncate">{config.model}</span>
-                          </span>
-                        </Show>
-                        <Show when={config.steps !== undefined}>
-                          <span class="settings-agents-meta-chip inline-flex items-center gap-1 rounded-lg bg-[#f8fafc] px-2 py-1 dark:bg-[#111827]">
-                            <Icon name="checklist" class="size-3" />
-                            <span>{config.steps}</span>
-                          </span>
-                        </Show>
-                        <Show when={config.prompt}>
-                          <span class="settings-agents-meta-chip inline-flex items-center gap-1 rounded-lg bg-[#f8fafc] px-2 py-1 dark:bg-[#111827]">
-                            <Icon name="prompt" class="size-3" />
-                            <span>{language.t("settings.agents.prompt")}</span>
-                          </span>
-                        </Show>
-                      </div>
-
-                      <div class="settings-agents-card-actions flex shrink-0 items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          class={`${ghostButtonClass} settings-agents-edit-button`}
-                          onClick={() => openEdit(name, config)}
-                        >
-                          <Icon name="edit" class="size-3.5" />
-                          {language.t("common.edit")}
-                        </button>
-                        <button
-                          type="button"
-                          class="settings-agents-remove-button inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#fecaca] bg-white/70 px-3 py-1.5 text-[12px] font-semibold text-[#b91c1c] transition hover:border-[#f87171] disabled:opacity-60 dark:border-[#7f1d1d] dark:bg-[#0f172a]/60 dark:text-[#fca5a5]"
-                          disabled={config.disable === true || ui.removing === name}
-                          onClick={() => void remove(name, config)}
-                        >
-                          <Icon name="trash" class="size-3.5" />
-                          {language.t("settings.agents.remove")}
-                        </button>
-                      </div>
-                    </article>
-                  )}
-                </For>
-              </div>
+                          <div class="settings-agents-card-actions flex shrink-0 items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              class={`${ghostButtonClass} settings-agents-edit-button`}
+                              onClick={() => openEdit(name, config)}
+                            >
+                              <Icon name="edit" class="size-3.5" />
+                              <span>{language.t("common.edit")}</span>
+                            </button>
+                            <button
+                              type="button"
+                              class={
+                                config.disable
+                                  ? `${ghostButtonClass} !text-[#15803d]`
+                                  : "settings-agents-remove-button inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-semibold disabled:opacity-60"
+                              }
+                              disabled={ui.removing === name}
+                              onClick={() => void toggleDisable(name, config)}
+                            >
+                              <Icon name={config.disable ? "circle-check" : "trash"} class="size-3.5" />
+                              <span>{config.disable ? "Enable" : language.t("settings.agents.remove")}</span>
+                            </button>
+                          </div>
+                        </article>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </section>
             </Show>
           </div>
         }
       >
+        {/* Agent Editor Form */}
         <div class="settings-agents-view settings-agents-view-form mx-auto flex w-full max-w-[920px] flex-col gap-5 pt-6">
           <div class="settings-agents-form-header flex flex-wrap items-center justify-between gap-3">
             <button
@@ -391,127 +561,132 @@ export const SettingsAgents: Component = () => {
               aria-label={language.t("common.goBack")}
             >
               <Icon name="arrow-left" class="size-3.5" />
+              <span>Back to Agents</span>
             </button>
             <div class="flex items-center gap-2">
               <button type="button" class={ghostButtonClass} onClick={closeForm}>
                 {language.t("common.cancel")}
               </button>
               <button type="button" class={primaryButtonClass} disabled={ui.saving} onClick={() => void save()}>
-                {language.t("common.save")}
+                <Icon name="check" class="size-3.5" />
+                <span>{ui.saving ? "Saving..." : language.t("common.save")}</span>
               </button>
             </div>
           </div>
 
-          <div
-            class="settings-agents-form-card rounded-[24px] border border-[#bae6fd] p-5 dark:border-[#0ea5e9]/25 sm:p-6"
-            style={{
-              background:
-                "radial-gradient(circle at 8% 0%, rgba(56, 189, 248, 0.18), transparent 16rem), radial-gradient(circle at 92% 100%, rgba(37, 99, 235, 0.1), transparent 16rem), linear-gradient(155deg, rgba(248, 251, 255, 0.96) 0%, rgba(238, 246, 255, 0.92) 55%, rgba(224, 242, 254, 0.9) 100%)",
-            }}
-          >
-            <div class="settings-agents-form-intro mb-6 border-b border-[#bae6fd]/70 pb-5 dark:border-[#0ea5e9]/20">
-              <div class="settings-agents-eyebrow inline-flex items-center gap-1.5 rounded-full border border-[#7dd3fc] bg-[#e0f2fe] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#0369a1] dark:border-[#0ea5e9]/40 dark:bg-[#0c4a6e]/50 dark:text-[#7dd3fc]">
+          <div class="settings-agents-form-card rounded-[24px] border p-5 sm:p-6">
+            <div class="settings-agents-form-intro mb-6 border-b pb-5">
+              <div class="settings-agents-eyebrow inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em]">
                 {ui.original ? language.t("common.edit") : language.t("settings.agents.add")}
               </div>
-              <h2 class="settings-agents-form-title mt-2 text-[21px] font-semibold tracking-[-0.025em] text-text-strong">
-                {ui.draft.name || language.t("settings.agents.title")}
+              <h2 class="settings-agents-form-title mt-2 text-[21px] font-semibold tracking-[-0.025em]">
+                {ui.draft.name ? `@${ui.draft.name}` : language.t("settings.agents.title")}
               </h2>
-              <p class="settings-agents-form-description mt-1 text-[12.5px] leading-relaxed text-text-weak">
-                {language.t("settings.agents.intro")}
+              <p class="settings-agents-form-description mt-1 text-[12.5px] leading-relaxed">
+                Configure role identity, default model routing, step budgets, and system instructions.
               </p>
             </div>
 
-            <section class="settings-agents-form-section settings-agents-form-section-enter">
-              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label={language.t("settings.agents.name")} hint={language.t("settings.agents.nameHint")}>
-                  <input
-                    type="text"
-                    value={ui.draft.name}
-                    disabled={ui.original !== undefined}
-                    placeholder={language.t("settings.agents.namePlaceholder")}
-                    onInput={(event) => setUI("draft", "name", event.currentTarget.value.toLowerCase())}
-                    class={`${fieldClass} font-mono disabled:opacity-60`}
-                  />
-                </Field>
+            <section class="settings-agents-form-section grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label={language.t("settings.agents.name")} hint={language.t("settings.agents.nameHint")}>
+                <input
+                  type="text"
+                  value={ui.draft.name}
+                  disabled={ui.original !== undefined}
+                  placeholder={language.t("settings.agents.namePlaceholder")}
+                  onInput={(event) => setUI("draft", "name", event.currentTarget.value.toLowerCase())}
+                  class={`${fieldClass} font-mono disabled:opacity-60`}
+                />
+              </Field>
 
-                <Field label={language.t("settings.agents.field.description")}>
-                  <input
-                    type="text"
-                    value={ui.draft.description}
-                    placeholder={language.t("settings.agents.descriptionPlaceholder")}
-                    onInput={(event) => setUI("draft", "description", event.currentTarget.value)}
-                    class={fieldClass}
-                  />
-                </Field>
-              </div>
+              <Field label={language.t("settings.agents.field.description")}>
+                <input
+                  type="text"
+                  value={ui.draft.description}
+                  placeholder={language.t("settings.agents.descriptionPlaceholder")}
+                  onInput={(event) => setUI("draft", "description", event.currentTarget.value)}
+                  class={fieldClass}
+                />
+              </Field>
             </section>
 
-            <section class="settings-agents-form-section settings-agents-form-section-enter mt-6 border-t border-[#e2e8f0] pt-5 dark:border-[#1e293b]">
-              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label={language.t("settings.agents.mode")}>
-                  <Select
-                    options={modeOptions()}
-                    current={modeOptions().find((option) => option.id === ui.draft.mode)}
-                    value={(option) => option.id}
-                    label={(option) => option.label}
-                    onSelect={(option) => option && setUI("draft", "mode", option.id)}
-                    variant="secondary"
-                    size="small"
-                    triggerVariant="settings"
-                    triggerStyle={{ width: "100%" }}
-                  />
-                </Field>
+            <section class="settings-agents-form-section mt-6 grid grid-cols-1 gap-4 border-t pt-5 sm:grid-cols-2">
+              <Field label={language.t("settings.agents.mode")}>
+                <Select
+                  options={modeOptions()}
+                  current={modeOptions().find((option) => option.id === ui.draft.mode)}
+                  value={(option) => option.id}
+                  label={(option) => option.label}
+                  onSelect={(option) => option && setUI("draft", "mode", option.id)}
+                  variant="secondary"
+                  size="small"
+                  triggerVariant="settings"
+                  triggerStyle={{ width: "100%" }}
+                />
+              </Field>
 
-                <Field label={language.t("settings.agents.model")}>
-                  <Select
-                    options={modelOptions()}
-                    current={modelOptions().find((option) => option.id === ui.draft.model) ?? modelOptions()[0]}
-                    value={(option) => option.id}
-                    label={(option) => option.name}
-                    onSelect={(option) => setUI("draft", "model", option?.id ?? "")}
-                    variant="secondary"
-                    size="small"
-                    triggerVariant="settings"
-                    triggerStyle={{ width: "100%" }}
-                  />
-                </Field>
+              <Field label={language.t("settings.agents.model")}>
+                <Select
+                  options={modelOptions()}
+                  current={modelOptions().find((option) => option.id === ui.draft.model) ?? modelOptions()[0]}
+                  value={(option) => option.id}
+                  label={(option) => option.name}
+                  onSelect={(option) => setUI("draft", "model", option?.id ?? "")}
+                  variant="secondary"
+                  size="small"
+                  triggerVariant="settings"
+                  triggerStyle={{ width: "100%" }}
+                />
+              </Field>
 
-                <Field label={language.t("settings.agents.steps")}>
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={ui.draft.steps}
-                    onInput={(event) => setUI("draft", "steps", event.currentTarget.value)}
-                    class={fieldClass}
-                  />
-                </Field>
+              <Field label={language.t("settings.agents.steps")} hint="Optional maximum tool-calling turns per request">
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={ui.draft.steps}
+                  onInput={(event) => setUI("draft", "steps", event.currentTarget.value)}
+                  class={fieldClass}
+                />
+              </Field>
 
-                <div class="settings-agents-disable-field flex items-end justify-between gap-3 rounded-xl border border-[#e2e8f0] bg-white/60 px-3 py-2 dark:border-[#1e293b] dark:bg-[#0f172a]/50">
-                  <span class="text-[12.5px] font-medium text-text-strong">{language.t("settings.agents.disable")}</span>
-                  <Switch
-                    checked={ui.draft.disabled}
-                    aria-label={language.t("settings.agents.disable")}
-                    onChange={(checked) => setUI("draft", "disabled", checked)}
-                  />
+              <div class="settings-agents-disable-field flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5">
+                <div>
+                  <div class="text-[12.5px] font-semibold" style={{ color: "var(--settings-ink)" }}>
+                    {language.t("settings.agents.disable")}
+                  </div>
+                  <div class="text-[11px]" style={{ color: "var(--settings-ink-faint)" }}>
+                    Hide this agent from the chat pill selector
+                  </div>
                 </div>
+                <Switch
+                  checked={ui.draft.disabled}
+                  aria-label={language.t("settings.agents.disable")}
+                  onChange={(checked) => setUI("draft", "disabled", checked)}
+                />
               </div>
             </section>
 
-            <section class="settings-agents-form-section settings-agents-form-section-enter mt-6 border-t border-[#e2e8f0] pt-5 dark:border-[#1e293b]">
-              <Field label={language.t("settings.agents.prompt")}>
+            <section class="settings-agents-form-section mt-6 border-t pt-5">
+              <Field
+                label={language.t("settings.agents.prompt")}
+                hint={`${ui.draft.prompt.length} characters · Guides tone, workflow, and tool discipline`}
+              >
                 <textarea
-                  rows={6}
+                  rows={7}
                   value={ui.draft.prompt}
                   placeholder={language.t("settings.agents.promptPlaceholder")}
                   onInput={(event) => setUI("draft", "prompt", event.currentTarget.value)}
-                  class={`${fieldClass} resize-y font-mono`}
+                  class={`${fieldClass} resize-y font-mono leading-relaxed`}
                 />
               </Field>
             </section>
 
             <Show when={ui.error}>
-              <p class="settings-agents-form-error mt-5 rounded-xl border border-[#fecaca] bg-[#fff1f2] px-3 py-2 text-[12px] font-medium text-[#b91c1c] dark:border-[#7f1d1d] dark:bg-[#450a0a]/30 dark:text-[#fca5a5]" role="alert">
+              <p
+                class="settings-agents-form-error mt-5 rounded-xl border px-3 py-2 text-[12px] font-medium"
+                role="alert"
+              >
                 {ui.error}
               </p>
             </Show>

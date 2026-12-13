@@ -14,6 +14,10 @@ import { SettingsAccount } from "./settings-account"
 import { SettingsSkills } from "./settings-skills"
 import { SettingsAgents } from "./settings-agents"
 import { SettingsComputerUse } from "./settings-computer-use"
+import { SettingsMemory } from "./settings-memory"
+import { SettingsAnalytics } from "./settings-analytics"
+import { SettingsMcp } from "./settings-mcp"
+import { WhatsNewContent } from "./whats-new-panel"
 
 export const DialogSettings: Component<{ defaultValue?: string }> = (props) => {
   const language = useLanguage()
@@ -57,6 +61,14 @@ export const DialogSettings: Component<{ defaultValue?: string }> = (props) => {
                       <Icon name="server" />
                       {language.t("status.popover.tab.servers")}
                     </Tabs.Trigger>
+                    <Tabs.Trigger value="analytics">
+                      <Icon name="sliders" />
+                      Token Analytics
+                    </Tabs.Trigger>
+                    <Tabs.Trigger value="whats-new">
+                      <Icon name="checklist" />
+                      What&apos;s New
+                    </Tabs.Trigger>
                   </div>
                 </div>
 
@@ -67,9 +79,17 @@ export const DialogSettings: Component<{ defaultValue?: string }> = (props) => {
                       <Icon name="checklist" />
                       {language.t("settings.tab.skills")}
                     </Tabs.Trigger>
+                    <Tabs.Trigger value="mcp">
+                      <Icon name="mcp" />
+                      MCP
+                    </Tabs.Trigger>
                     <Tabs.Trigger value="agents">
                       <Icon name="brain" />
                       {language.t("settings.agents.title")}
+                    </Tabs.Trigger>
+                    <Tabs.Trigger value="memory">
+                      <Icon name="brain" />
+                      Memory &amp; RAG
                     </Tabs.Trigger>
                     <Tabs.Trigger value="computer-use">
                       <Icon name="window-cursor" />
@@ -120,11 +140,23 @@ export const DialogSettings: Component<{ defaultValue?: string }> = (props) => {
         <Tabs.Content value="skills" class="no-scrollbar">
           <SettingsSkills />
         </Tabs.Content>
+        <Tabs.Content value="mcp" class="no-scrollbar">
+          <SettingsMcp />
+        </Tabs.Content>
         <Tabs.Content value="agents" class="no-scrollbar">
           <SettingsAgents />
         </Tabs.Content>
         <Tabs.Content value="computer-use" class="no-scrollbar">
           <SettingsComputerUse />
+        </Tabs.Content>
+        <Tabs.Content value="memory" class="no-scrollbar">
+          <SettingsMemory />
+        </Tabs.Content>
+        <Tabs.Content value="analytics" class="no-scrollbar">
+          <SettingsAnalytics />
+        </Tabs.Content>
+        <Tabs.Content value="whats-new" class="no-scrollbar">
+          <WhatsNewContent compact />
         </Tabs.Content>
       </Tabs>
     </Dialog>

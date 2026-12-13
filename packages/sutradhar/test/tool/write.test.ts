@@ -273,6 +273,14 @@ describe("tool.write", () => {
 
         const result = yield* run({ filePath: filepath, content: "export const Button = () => {}" })
         expect(result.title).toEndWith(path.join("src", "components", "Button.tsx"))
+        expect(result.metadata.filediff).toMatchObject({
+          file: filepath,
+          status: "added",
+          additions: 1,
+          deletions: 0,
+        })
+        expect(result.metadata.lines).toBe(1)
+        expect(result.metadata.bytes).toBeGreaterThan(0)
       }),
     )
   })

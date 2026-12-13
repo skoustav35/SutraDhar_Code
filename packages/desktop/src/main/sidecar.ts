@@ -1,5 +1,6 @@
 import * as http from "node:http"
 import * as tls from "node:tls"
+import { setAppUpdateRequired } from "@sutradhar/core/update-gate"
 
 type NodeHttpWithEnvProxy = typeof http & {
   setGlobalProxyFromEnv: () => void
@@ -19,7 +20,8 @@ type StartCommand = {
 }
 
 type StopCommand = { type: "stop" }
-type SidecarCommand = StartCommand | StopCommand
+type UpdateRequiredCommand = { type: "update-required"; required: boolean; version?: string }
+type SidecarCommand = StartCommand | StopCommand | UpdateRequiredCommand
 
 type SidecarMessage =
   | { type: "ready" }
@@ -43,6 +45,10 @@ parentPort.on("message", (event) => {
   if (!command) return
   if (command.type === "stop") {
     void stop()
+    return
+  }
+  if (command.type === "update-required") {
+    setAppUpdateRequired(command.required, command.version)
     return
   }
   void start(command)
@@ -85,6 +91,9 @@ function prepareSidecarEnv(password: string, _userDataPath: string) {
     SUTRADHAR_SERVER_USERNAME: "sutradhar",
     SUTRADHAR_SERVER_PASSWORD: password,
   })
+  if (process.env.SUTRADHAR_UPDATE_REQUIRED === "true") {
+    setAppUpdateRequired(true, process.env.SUTRADHAR_UPDATE_VERSION)
+  }
 }
 
 function ensureLoopbackNoProxy() {
@@ -128,8 +137,15 @@ function useEnvProxy() {
 
 function parseCommand(value: unknown): SidecarCommand | undefined {
   if (!value || typeof value !== "object") return
-  const command = value as Partial<StartCommand | StopCommand>
+  const command = value as Partial<StartCommand | StopCommand | UpdateRequiredCommand>
   if (command.type === "stop") return { type: "stop" }
+  if (command.type === "update-required") {
+    return {
+      type: "update-required",
+      required: Boolean(command.required),
+      version: typeof command.version === "string" ? command.version : undefined,
+    }
+  }
   if (command.type !== "start") return
   if (typeof command.hostname !== "string") return
   if (typeof command.port !== "number") return

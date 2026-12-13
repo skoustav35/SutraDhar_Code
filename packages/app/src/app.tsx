@@ -43,6 +43,8 @@ import { Dynamic } from "solid-js/web"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { CommandProvider, useCommand, type CommandOption } from "@/context/command"
 import { CommentsProvider } from "@/context/comments"
+import { InbuiltBrowserProvider } from "@/context/inbuilt-browser"
+import { DeepWikiProvider } from "@/context/deep-wiki"
 import { SkillsProvider } from "@/context/skills"
 import { FileProvider } from "@/context/file"
 import { ServerSDKProvider } from "@/context/server-sdk"
@@ -61,7 +63,9 @@ import { ServerConnection, ServerProvider, serverName, useServer } from "@/conte
 import { SettingsProvider, useSettings } from "@/context/settings"
 import { TabsProvider, useTabs, type DraftTab } from "@/context/tabs"
 import { SDKProvider, useSDK } from "@/context/sdk"
-import { SutradharAuthProvider } from "@/context/sutradhar-auth"
+import { SutradharAuthProvider, SutradharSidecarAuthBridge } from "@/context/sutradhar-auth"
+import { SutradharEntitlementProvider } from "@/context/entitlement"
+import { SutradharPetProvider, useSutradharPet } from "@/context/pet"
 import { WslServersProvider } from "@/wsl/context"
 import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
 import LegacyLayout from "@/pages/layout"
@@ -319,11 +323,15 @@ function BodyDesignClass() {
 function SharedProviders(props: ParentProps) {
   return (
     <SutradharAuthProvider>
-      <BodyDesignClass />
-      <CommandProvider>
-        <DesktopCommands />
-        <HighlightsProvider>{props.children}</HighlightsProvider>
-      </CommandProvider>
+      <SutradharEntitlementProvider>
+        <SutradharPetProvider>
+          <BodyDesignClass />
+          <CommandProvider>
+            <DesktopCommands />
+            <HighlightsProvider>{props.children}</HighlightsProvider>
+          </CommandProvider>
+        </SutradharPetProvider>
+      </SutradharEntitlementProvider>
     </SutradharAuthProvider>
   )
 }
@@ -332,9 +340,31 @@ function DesktopCommands() {
   const command = useCommand()
   const language = useLanguage()
   const platform = usePlatform()
+  const pet = useSutradharPet()
 
   command.register("desktop", () => {
-    const commands: CommandOption[] = []
+    const commands: CommandOption[] = [
+      {
+        id: "pet.toggle",
+        slash: "pet",
+        title: pet.isOpen() ? "Hide Companion Pet" : "Launch Always-On-Top Companion Pet",
+        description: "Toggle your floating voice & Computer Use Companion Pet",
+        category: language.t("command.category.session"),
+        onSelect: () => {
+          void pet.togglePet()
+        },
+      },
+      {
+        id: "pet.studio",
+        slash: "pet-studio",
+        title: "Customize Companion Pet (10 Hand-Drawn Designs)",
+        description: "Pick from 10 hand-drawn pets, voice output, mic settings, and Computer Use cloak",
+        category: language.t("command.category.settings"),
+        onSelect: () => {
+          pet.openStudio()
+        },
+      },
+    ]
     if (platform.platform === "desktop" && platform.exportDebugLogs) {
       commands.push({
         id: "logs.export",
@@ -360,8 +390,11 @@ type ServerScopedShellProps = ParentProps<{
 function ServerScopedProviders(props: ServerScopedShellProps) {
   return (
     <LayoutProvider>
+      <DeepWikiProvider>
+      <SutradharSidecarAuthBridge />
       {props.serverScoped}
       <ModelsProvider directory={props.directory}>{props.children}</ModelsProvider>
+      </DeepWikiProvider>
     </LayoutProvider>
   )
 }
@@ -434,9 +467,11 @@ export function AppBaseProviders(
               <QueryProvider>
                 <WslServersProvider>
                   <DialogProvider>
-                    <SkillsProvider>
-                      <FileComponentProvider component={File}>{props.children}</FileComponentProvider>
-                    </SkillsProvider>
+                    <InbuiltBrowserProvider>
+                      <SkillsProvider>
+                        <FileComponentProvider component={File}>{props.children}</FileComponentProvider>
+                      </SkillsProvider>
+                    </InbuiltBrowserProvider>
                   </DialogProvider>
                 </WslServersProvider>
               </QueryProvider>

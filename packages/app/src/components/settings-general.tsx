@@ -7,6 +7,7 @@ import { TextField } from "@sutradhar/ui/text-field"
 import { Tooltip } from "@sutradhar/ui/tooltip"
 import { Tag } from "@sutradhar/ui/v2/badge-v2"
 import { useTheme, type ColorScheme } from "@sutradhar/ui/theme/context"
+import { useDialog } from "@sutradhar/ui/context/dialog"
 import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
 import { usePermission } from "@/context/permission"
@@ -30,6 +31,7 @@ import { decode64 } from "@/utils/base64"
 import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
 import { ExternalLink } from "./external-link"
 import { SettingsList } from "./settings-list"
+import { DialogWhatsNew } from "./whats-new-panel"
 
 let demoSoundState = {
   cleanup: undefined as (() => void) | undefined,
@@ -83,6 +85,7 @@ const playDemoSound = (id: string | undefined) => {
 
 export const SettingsGeneral: Component = () => {
   const theme = useTheme()
+  const dialog = useDialog()
   const language = useLanguage()
   const permission = usePermission()
   const platform = usePlatform()
@@ -349,6 +352,23 @@ export const SettingsGeneral: Component = () => {
             <Switch
               checked={settings.general.showReasoningSummaries()}
               onChange={(checked) => settings.general.setShowReasoningSummaries(checked)}
+            />
+          </div>
+        </SettingsRow>
+
+        <SettingsRow
+          title="Smooth live thinking stream"
+          description="Display model reasoning live in an animated thought-stream panel with smooth pacing through the standard stream pipeline."
+        >
+          <div data-action="settings-feed-stream-thinking">
+            <Switch
+              checked={settings.general.streamThinking()}
+              onChange={(checked) => {
+                settings.general.setStreamThinking(checked)
+                if (checked && !settings.general.showReasoningSummaries()) {
+                  settings.general.setShowReasoningSummaries(true)
+                }
+              }}
             />
           </div>
         </SettingsRow>
@@ -688,6 +708,15 @@ export const SettingsGeneral: Component = () => {
         >
           <Button size="small" variant="secondary" disabled={!updater.action().run} onClick={updater.run}>
             {language.t(updater.action().label)}
+          </Button>
+        </SettingsRow>
+
+        <SettingsRow
+          title="What's New"
+          description="Read release notes and update highlights for Sutradhar Code"
+        >
+          <Button size="small" variant="secondary" onClick={() => void dialog.show(() => <DialogWhatsNew />)}>
+            View Release Notes
           </Button>
         </SettingsRow>
       </SettingsList>

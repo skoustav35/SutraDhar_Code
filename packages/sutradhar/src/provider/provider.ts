@@ -12,6 +12,8 @@ import { serviceUse } from "@sutradhar/core/effect/service-use"
 import { type LanguageModelV3 } from "@ai-sdk/provider"
 import { ModelsDev } from "@sutradhar/core/models-dev"
 import { Auth } from "../auth"
+import { buildSutradharAttestationHeaders, extractUidFromFirebaseJwt } from "../auth/client-attestation"
+import { resolveSutradharSession } from "../auth/sutradhar-session"
 import { Env } from "../env"
 import { InstallationVersion } from "@sutradhar/core/installation/version"
 import { iife } from "@/util/iife"
@@ -29,35 +31,70 @@ import { ProviderTransform } from "./transform"
 import { ProviderV2 } from "@sutradhar/core/provider"
 import { ModelV2 } from "@sutradhar/core/model"
 import {
+  buildAdminCatalogSignature,
   fetchAdminCatalogState,
+  resolveAdminModelDisplayName,
+  sortAdminModels,
   type AdminModelsPayload,
 } from "@sutradhar/core/plugin/provider/sutradhar"
 import { ModelStatus } from "./model-status"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ProviderError } from "./error"
+import { resolveModelTier } from "@sutradhar/core/harness"
 
 const OPENAI_HEADER_TIMEOUT_DEFAULT = 300_000
 
 function buildSutradharProviderInfo(catalog: AdminModelsPayload): Info {
   const providerID = ProviderV2.ID.sutradhar
   const models: Record<string, Model> = {}
-  for (const item of catalog.models) {
+  for (const item of sortAdminModels(catalog.models)) {
     if (item.enabled === false) continue
     const id = ModelV2.ID.make(item.id)
+    const displayName = resolveAdminModelDisplayName(item)
     const instructions = (item.systemPrompt || item.instructions || "").trim()
+    const tier = resolveModelTier({
+      id: item.id,
+      name: displayName,
+      family: item.upstreamFamily,
+      category: item.category,
+      tier: item.tier,
+      harness: item.harness,
+    })
+    const harness = item.harness === "free" || item.harness === "pro" ? item.harness : tier
+    const configuredMaxInput = Number(item.maxInputTokens || 0) || 0
+    const configuredMaxOutput = Number(item.maxOutputTokens || item.maxTokensPerTurn || 0) || 0
+    const configuredCreditCost =
+      item.creditCost !== undefined && Number.isFinite(Number(item.creditCost))
+        ? Math.max(0, Number(item.creditCost))
+        : tier === "pro"
+          ? 1
+          : 0
+    const options: Record<string, any> = {
+      tier,
+      harness,
+      creditCost: configuredCreditCost,
+      fastMode: Boolean(item.fastMode),
+      ...(configuredMaxInput > 0 ? { maxInputTokens: configuredMaxInput } : {}),
+      ...(configuredMaxOutput > 0 ? { maxOutputTokens: configuredMaxOutput } : {}),
+      ...(typeof item.sortOrder === "number" && Number.isFinite(item.sortOrder) ? { sortOrder: item.sortOrder } : {}),
+    }
     models[id] = {
       id,
       providerID,
-      name: item.disguisedName?.trim() || item.upstreamName?.trim() || item.id,
-      family: item.upstreamFamily || "sutradhar",
+      name: displayName,
+      description: item.disguisedDescription?.trim() || undefined,
+      family: "sutradhar",
+      tier,
+      harness,
       api: { id: item.id, url: catalog.proxyUrl, npm: "@ai-sdk/openai-compatible" },
       status: "active",
       headers: {},
-      options: instructions ? { instructions } : {},
+      options,
       cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
       limit: {
         context: item.upstreamContext || 128_000,
-        output: item.upstreamOutput || 16_384,
+        ...(configuredMaxInput > 0 ? { input: configuredMaxInput } : {}),
+        output: configuredMaxOutput > 0 ? configuredMaxOutput : item.upstreamOutput || 16_384,
       },
       capabilities: {
         temperature: true,
@@ -1173,6 +1210,8 @@ export const Model = Schema.Struct({
   name: Schema.String,
   description: optional(Schema.String),
   family: optional(Schema.String),
+  tier: optional(Schema.Literals(["free", "pro"])),
+  harness: optional(Schema.Literals(["free", "pro"])),
   capabilities: ProviderCapabilities,
   cost: ProviderCost,
   limit: ProviderLimit,
@@ -1354,7 +1393,10 @@ function cloudflareGatewayNpm(providerID: string, modelID: string) {
   return undefined
 }
 
-function modelsDevApiID(model: ModelsDev.Model) {
+function modelsDevApiID(providerID: string, model: ModelsDev.Model) {
+  // Sutradhar thin-client invariant: ALWAYS send only the curated public model ID to Admin.
+  // Admin resolves upstream routing, API keys, personas, and fallback models server-side.
+  if (providerID === "sutradhar") return model.id
   const curated = model as ModelsDev.Model & {
     upstreamId?: string
     bgModelId?: string
@@ -1363,12 +1405,32 @@ function modelsDevApiID(model: ModelsDev.Model) {
 }
 
 function fromModelsDevModel(provider: ModelsDev.Provider, model: ModelsDev.Model): Model {
-  const apiID = modelsDevApiID(model)
+  const apiID = modelsDevApiID(provider.id, model)
+  const curatedMeta = model as ModelsDev.Model & { tier?: "free" | "pro"; harness?: "free" | "pro" }
+  const modelCost = cost(model.cost)
+  const resolvedTier = resolveModelTier({
+    id: model.id,
+    name: model.name,
+    family: model.family,
+    tier: curatedMeta.tier,
+    harness: curatedMeta.harness,
+  })
+  const tier =
+    curatedMeta.tier === "free" || curatedMeta.tier === "pro"
+      ? curatedMeta.tier
+      : provider.id === "sutradhar"
+        ? resolvedTier
+        : modelCost.input > 0
+          ? "pro"
+          : resolvedTier
+  const harness = curatedMeta.harness === "free" || curatedMeta.harness === "pro" ? curatedMeta.harness : tier
   const base: Model = {
     id: ModelV2.ID.make(model.id),
     providerID: ProviderV2.ID.make(provider.id),
     name: model.name,
     family: model.family,
+    tier,
+    harness,
     api: {
       id: apiID,
       url: model.provider?.api ?? provider.api ?? "",
@@ -1382,7 +1444,7 @@ function fromModelsDevModel(provider: ModelsDev.Provider, model: ModelsDev.Model
     headers: {},
     options: {},
     description: model.description,
-    cost: cost(model.cost),
+    cost: modelCost,
     limit: {
       context: model.limit.context,
       input: model.limit.input,
@@ -1508,10 +1570,16 @@ const layer = Layer.effect(
         const database = mapValues(catalog, toPublicInfo)
         delete database[ProviderV2.ID.make("deepseek")]
         delete database[ProviderV2.ID.make("coarena")]
+        delete database[ProviderV2.ID.sutradhar]
+        delete catalog[ProviderV2.ID.make("deepseek")]
+        delete catalog[ProviderV2.ID.make("coarena")]
+        delete catalog[ProviderV2.ID.sutradhar]
 
         const liveCatalog = yield* Effect.promise(() => fetchAdminCatalogState())
         if (liveCatalog && liveCatalog.models.length > 0) {
-          database[ProviderV2.ID.sutradhar] = buildSutradharProviderInfo(liveCatalog)
+          const info = buildSutradharProviderInfo(liveCatalog)
+          database[ProviderV2.ID.sutradhar] = info
+          catalog[ProviderV2.ID.sutradhar] = info
         }
 
         const providers: Record<ProviderV2.ID, Info> = {} as Record<ProviderV2.ID, Info>
@@ -1838,14 +1906,18 @@ const layer = Layer.effect(
       }),
     )
 
-    let lastSutradharVersion = -1
+    let lastSutradharSig = ""
     const syncSutradharProvider = Effect.fnUntraced(function* (s: State) {
       const live = yield* Effect.promise(() => fetchAdminCatalogState())
       if (!live) return
-      if (live.version === lastSutradharVersion && s.providers[ProviderV2.ID.sutradhar]) return
-      lastSutradharVersion = live.version
+      const nextSig = buildAdminCatalogSignature(live)
+      if (nextSig === lastSutradharSig && (live.models.length === 0 ? !s.providers[ProviderV2.ID.sutradhar] : Boolean(s.providers[ProviderV2.ID.sutradhar]))) {
+        return
+      }
+      lastSutradharSig = nextSig
       if (live.models.length === 0) {
         delete s.providers[ProviderV2.ID.sutradhar]
+        delete s.catalog[ProviderV2.ID.sutradhar]
         return
       }
       const nextInfo = buildSutradharProviderInfo(live)
@@ -1853,6 +1925,8 @@ const layer = Layer.effect(
         m.variants = mapValues(ProviderTransform.variants(m), (v) => v)
       }
       s.providers[ProviderV2.ID.sutradhar] = nextInfo
+      s.catalog[ProviderV2.ID.sutradhar] = nextInfo
+      s.sdk.clear()
       for (const cachedKey of Array.from(s.models.keys())) {
         if (cachedKey.startsWith(`${ProviderV2.ID.sutradhar}/`)) {
           s.models.delete(cachedKey)
@@ -1929,6 +2003,37 @@ const layer = Layer.effect(
         )
         const existing = s.sdk.get(key)
         if (existing) return existing
+
+        if (model.providerID === ProviderV2.ID.sutradhar) {
+          const baseFetch = (options["fetch"] as typeof fetch | undefined) ?? fetch
+          options["fetch"] = async (input: RequestInfo | URL, init?: RequestInit) => {
+            const session = await Effect.runPromise(resolveSutradharSession(auth))
+            if (!session) {
+              throw new Error("Sign in to your Sutradhar account to make AI calls.")
+            }
+            const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+            headers.set("Authorization", `Bearer ${session.idToken}`)
+            headers.set("X-Sutradhar-Auth-Token", session.idToken)
+            const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase()
+            const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+            const uid = session.uid || extractUidFromFirebaseJwt(session.idToken)
+            let bodyForHash: BodyInit | null | undefined = init?.body
+            if (bodyForHash === undefined && input instanceof Request && method !== "GET" && method !== "HEAD") {
+              bodyForHash = await input.clone().arrayBuffer().catch(() => undefined)
+            }
+            const attestationHeaders = await buildSutradharAttestationHeaders({
+              client: "sutradhar-desktop/1",
+              method,
+              url: urlStr,
+              body: bodyForHash,
+              uid,
+            })
+            for (const [k, v] of Object.entries(attestationHeaders)) {
+              headers.set(k, v)
+            }
+            return baseFetch(input, { ...init, headers })
+          }
+        }
 
         options["fetch"] = timeoutFetch(options)
         delete options["chunkTimeout"]
@@ -2087,11 +2192,25 @@ const layer = Layer.effect(
           : providerID.startsWith("github-copilot")
             ? ["gpt-mini", ...smallModelFamilyPriority]
             : smallModelFamilyPriority
-      const models = sortBy(
-        Object.values(provider.models),
-        [(model) => model.release_date, "desc"],
-        [(model) => model.id, "desc"],
-      )
+      const rawModels = Object.values(provider.models)
+      const eligibleModels =
+        providerID === ProviderV2.ID.sutradhar
+          ? rawModels.filter((model) => resolveModelTier(model) === "free")
+          : rawModels
+      if (eligibleModels.length === 0) return undefined
+      const models =
+        providerID === ProviderV2.ID.sutradhar
+          ? sortBy(
+              eligibleModels,
+              [(model) => (model.capabilities.reasoning ? 1 : 0), "asc"],
+              [(model) => model.release_date, "desc"],
+              [(model) => model.id, "desc"],
+            )
+          : sortBy(
+              eligibleModels,
+              [(model) => model.release_date, "desc"],
+              [(model) => model.id, "desc"],
+            )
       for (const family of priority) {
         const candidates = models.filter((model) => model.family === family)
         if (providerID === ProviderV2.ID.amazonBedrock) {
@@ -2150,7 +2269,8 @@ const layer = Layer.effect(
           ? Object.values(s.providers).find((p) => configured.includes(p.id))
           : (s.providers[ProviderV2.ID.sutradhar] ?? Object.values(s.providers)[0])
       if (!provider) return yield* new NoProvidersError()
-      const [model] = sort(Object.values(provider.models))
+      const sortedModels = sort(Object.values(provider.models))
+      const model = sortedModels.find((m) => resolveModelTier(m) === "free") ?? sortedModels[0]
       if (!model) return yield* new NoModelsError({ providerID: provider.id })
       return {
         providerID: provider.id,

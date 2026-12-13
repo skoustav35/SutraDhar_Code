@@ -98,6 +98,7 @@ const api: ElectronAPI = {
   getPathForFile: (file) => webUtils.getPathForFile(file),
   saveFilePicker: (opts) => ipcRenderer.invoke("save-file-picker", opts),
   openExternal: (url) => ipcRenderer.send("open-external", url),
+  openExternalDirect: (url) => ipcRenderer.send("open-external-direct", url),
   openLocalFile: (url) => ipcRenderer.send("open-local-file", url),
   openPath: (path, app) => ipcRenderer.invoke("open-path", path, app),
   revealPath: (path) => ipcRenderer.invoke("reveal-path", path),
@@ -137,7 +138,122 @@ const api: ElectronAPI = {
     status: () => ipcRenderer.invoke("computer-use-status"),
     start: () => ipcRenderer.invoke("computer-use-start"),
     stop: () => ipcRenderer.invoke("computer-use-stop"),
+    pause: (reason?: string) => ipcRenderer.invoke("computer-use-pause", reason),
+    resume: () => ipcRenderer.invoke("computer-use-resume"),
+    clearAudit: () => ipcRenderer.invoke("computer-use-clear-audit"),
+    capturePreview: () => ipcRenderer.invoke("computer-use-capture-preview"),
+    captureLiveFrame: (maxWidth?: number, quality?: number) =>
+      ipcRenderer.invoke("computer-use-capture-live-frame", maxWidth, quality),
+    executeLiveTool: (name: string, args?: Record<string, unknown>) =>
+      ipcRenderer.invoke("computer-use-execute-live-tool", name, args),
+  },
+  pet: {
+    open: (config) => ipcRenderer.invoke("pet-open", config),
+    close: () => ipcRenderer.invoke("pet-close"),
+    toggle: (config) => ipcRenderer.invoke("pet-toggle", config),
+    status: () => ipcRenderer.invoke("pet-status"),
+    setConfig: (config) => ipcRenderer.invoke("pet-set-config", config),
+    syncSize: (width, height) => ipcRenderer.send("pet-sync-size", { width, height }),
+    publishFeed: (feed) => ipcRenderer.send("pet-publish-feed", feed),
+    sendPrompt: (text, source) => ipcRenderer.send("pet-send-prompt", { text, source }),
+    sendAction: (action) => ipcRenderer.send("pet-send-action", { action }),
+    onStateChanged: (cb) => {
+      const handler = (_: unknown, payload: { open: boolean; config?: Record<string, unknown>; feed?: Record<string, unknown> }) =>
+        cb(payload)
+      ipcRenderer.on("pet-state-changed", handler)
+      return () => ipcRenderer.removeListener("pet-state-changed", handler)
+    },
+    onFeedUpdated: (cb) => {
+      const handler = (_: unknown, feed: Record<string, unknown>) => cb(feed)
+      ipcRenderer.on("pet-feed-updated", handler)
+      return () => ipcRenderer.removeListener("pet-feed-updated", handler)
+    },
+    onPromptFromPet: (cb) => {
+      const handler = (_: unknown, payload: { text: string; source: "text" | "voice" }) => cb(payload)
+      ipcRenderer.on("pet-prompt-from-pet", handler)
+      return () => ipcRenderer.removeListener("pet-prompt-from-pet", handler)
+    },
+    onActionFromPet: (cb) => {
+      const handler = (
+        _: unknown,
+        payload: { action: "stop_generation" | "open_studio" | "focus_main" | "pause_cu" | "resume_cu" },
+      ) => cb(payload)
+      ipcRenderer.on("pet-action-from-pet", handler)
+      return () => ipcRenderer.removeListener("pet-action-from-pet", handler)
+    },
+  },
+  petVoice: {
+    health: () => ipcRenderer.invoke("pet-voice-health"),
+    synthesize: (input) => ipcRenderer.invoke("pet-voice-synthesize", input),
+    startListen: () => ipcRenderer.invoke("pet-voice-listen-start"),
+    stopListen: () => ipcRenderer.invoke("pet-voice-listen-stop"),
+    onEvent: (cb) => {
+      const handler = (_: unknown, ev: any) => cb(ev)
+      ipcRenderer.on("pet-voice-event", handler)
+      return () => ipcRenderer.removeListener("pet-voice-event", handler)
+    },
+  },
+  agentMemory: {
+    get: () => ipcRenderer.invoke("agent-memory-get"),
+    upsert: (input) => ipcRenderer.invoke("agent-memory-upsert", input),
+    remove: (input) => ipcRenderer.invoke("agent-memory-delete", input),
+    clear: () => ipcRenderer.invoke("agent-memory-clear"),
+    searchChatRag: (query, limit) => ipcRenderer.invoke("agent-memory-rag-search", query, limit),
+  },
+  tokenAnalytics: {
+    global: () => ipcRenderer.invoke("token-analytics-global"),
+  },
+  inbuiltBrowser: {
+    clearData: () => ipcRenderer.invoke("inbuilt-browser-clear-data"),
+    getCookieCount: (url) => ipcRenderer.invoke("inbuilt-browser-cookie-count", url),
+    listCookies: (input) => ipcRenderer.invoke("inbuilt-browser-list-cookies", input),
+    setCookie: (input) => ipcRenderer.invoke("inbuilt-browser-set-cookie", input),
+    deleteCookie: (url, name) => ipcRenderer.invoke("inbuilt-browser-delete-cookie", url, name),
+    importCookiesText: (raw) => ipcRenderer.invoke("inbuilt-browser-import-cookies-text", raw),
+    detectProfiles: () => ipcRenderer.invoke("inbuilt-browser-detect-profiles"),
+    importProfile: (profilePath) => ipcRenderer.invoke("inbuilt-browser-import-profile", profilePath),
+    detectCdp: () => ipcRenderer.invoke("inbuilt-browser-detect-cdp"),
+    syncCdpCookies: (port) => ipcRenderer.invoke("inbuilt-browser-sync-cdp-cookies", port),
+    launchCdpSync: (input) => ipcRenderer.invoke("inbuilt-browser-launch-cdp-sync", input),
+    registerTabs: (payload) => ipcRenderer.send("inbuilt-browser-register-tabs", payload),
+    onOpenUrl: (cb) => {
+      const handler = (_: unknown, payload: { url: string; newTab?: boolean }) => cb(payload)
+      ipcRenderer.on("inbuilt-browser-open-url", handler)
+      return () => ipcRenderer.removeListener("inbuilt-browser-open-url", handler)
+    },
+    onAgentCommand: (cb) => {
+      const handler = (
+        _: unknown,
+        payload: { type: "open" | "tabs" | "ensure-open"; url?: string; newTab?: boolean; tabAction?: string; tabId?: string },
+      ) => cb(payload)
+      ipcRenderer.on("inbuilt-browser-agent-command", handler)
+      return () => ipcRenderer.removeListener("inbuilt-browser-agent-command", handler)
+    },
+    onAgentStatus: (cb) => {
+      const handler = (_: unknown, payload: { active: boolean; label: string }) => cb(payload)
+      ipcRenderer.on("inbuilt-browser-agent-status", handler)
+      return () => ipcRenderer.removeListener("inbuilt-browser-agent-status", handler)
+    },
+    onDownload: (cb) => {
+      const handler = (
+        _: unknown,
+        payload: {
+          id: string
+          filename: string
+          url: string
+          totalBytes: number
+          receivedBytes: number
+          savePath?: string
+          state: string
+        },
+      ) => cb(payload)
+      ipcRenderer.on("inbuilt-browser-download", handler)
+      return () => ipcRenderer.removeListener("inbuilt-browser-download", handler)
+    },
   },
 }
 
 contextBridge.exposeInMainWorld("api", api)
+contextBridge.exposeInMainWorld("adviverse", {
+  openExternal: (url: string) => ipcRenderer.invoke("adviverse:openExternal", url),
+})

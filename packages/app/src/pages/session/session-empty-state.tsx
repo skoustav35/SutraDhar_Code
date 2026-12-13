@@ -1,46 +1,28 @@
 import { Icon } from "@sutradhar/ui/v2/icon"
+import { SutradharHandDrawnLogo } from "@/components/sutradhar-logo"
 import "./session-empty-state.css"
 
 /**
- * Poised, prominent welcome state for a new session.
- * High-craft Codex aesthetic scaled for desktop presence.
+ * Clean, poised welcome state for a new session.
  */
 export function SessionEmptyState(props: { project: string; onPick?: (prompt: string) => void }) {
   return (
     <div data-component="session-empty-state">
       <div data-slot="empty-inner">
-        {/* Sutradhar Insignia Artifact: Ambient aura and vector mark */}
+        {/* Bespoke Hand-Drawn Sutradhar Emblem inside porcelain aura */}
         <div data-slot="empty-insignia-aura" aria-hidden="true">
           <div data-slot="empty-insignia">
-            <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="32" cy="32" r="28" stroke="currentColor" stroke-width="1.3" stroke-dasharray="3 3" opacity="0.3" />
-              <circle cx="32" cy="32" r="20" stroke="currentColor" stroke-width="1.6" opacity="0.65" />
-              <path
-                d="M18 32C18 24.268 24.268 18 32 18C39.732 18 46 24.268 46 32C46 39.732 39.732 46 32 46"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-              />
-              <path
-                d="M25 27L31 32L25 37"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <line x1="34" y1="37" x2="39" y2="37" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-              <circle cx="32" cy="46" r="2.5" fill="currentColor" />
-            </svg>
+            <SutradharHandDrawnLogo size={76} animated tone="cobalt" />
           </div>
         </div>
 
         <h2 data-slot="empty-title">
-          What should we work on in{" "}
+          What should we weave in{" "}
           <span data-slot="project-name">{props.project}</span>?
         </h2>
 
         <p data-slot="empty-subline">
-          Ask questions, orchestrate features, or start with a suggestion.
+          Ask questions, orchestrate features, inspect live apps, or start with a curated thread.
         </p>
 
         {/* Scaled suggestion pills: sleek, comfortable click targets */}

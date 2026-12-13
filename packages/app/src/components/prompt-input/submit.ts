@@ -11,7 +11,17 @@ import { useLayout } from "@/context/layout"
 import { useLocal, type ModelSelection } from "@/context/local"
 import { usePermission } from "@/context/permission"
 import { type ContextItem, type ImageAttachmentPart, type Prompt, type usePrompt } from "@/context/prompt"
+import { useDialog } from "@sutradhar/ui/context/dialog"
+import { useSutradharEntitlement } from "@/context/entitlement"
+import { usePlatform } from "@/context/platform"
+import { isAppUpdateRequired } from "@/updater"
+import { isSutradharGoogleAuthenticated } from "@/context/sutradhar-auth"
+import { openSutradharAuthDialog } from "@/components/dialog-sutradhar-auth"
+import { openProUpgradeDialog } from "@/components/dialog-pro-upgrade"
+import { resolveModelCatalogTier } from "@/components/model-selector/model-catalog"
+import { openAdExternal } from "@/services/adviverse/client"
 import { useSDK, type DirectorySDK } from "@/context/sdk"
+import { useSkills } from "@/context/skills"
 import { useSync, type DirectorySync } from "@/context/sync"
 import { Identifier } from "@/utils/id"
 import { Worktree as WorktreeState } from "@/utils/worktree"
@@ -23,6 +33,7 @@ import { createPromptSubmissionState } from "./submission-state"
 import { normalizeSessionInfo } from "@/utils/session"
 import { Event } from "@sutradhar/schema/event"
 import { blobDataUrl } from "@/utils/draft-store"
+import { getChatStorageDirectory, trackChatSession } from "@/utils/chat-storage"
 
 type PendingPrompt = {
   abort: AbortController
@@ -36,6 +47,7 @@ export type FollowupDraft = {
   sessionDirectory: string
   prompt: Prompt
   context: (ContextItem & { key: string })[]
+  skills?: Array<{ id: string; name: string; kind: "skill" | "plugin"; prompt: string }>
   agent: string
   model: { providerID: string; modelID: string }
   variant?: string
@@ -48,6 +60,9 @@ type FollowupSendInput = {
   draft: FollowupDraft
   messageID?: string
   optimisticBusy?: boolean
+  canUsePro?: boolean
+  modelTier?: "free" | "pro"
+  modelName?: string
   before?: () => Promise<boolean> | boolean
 }
 
@@ -56,6 +71,21 @@ const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? 
 const draftImages = (prompt: Prompt) => prompt.filter((part): part is ImageAttachmentPart => part.type === "image")
 
 export async function sendFollowupDraft(input: FollowupSendInput) {
+  if (!isSutradharGoogleAuthenticated()) {
+    throw new Error("Please sign in to your Sutradhar account to make AI calls.")
+  }
+  const resolvedTier =
+    input.modelTier ??
+    resolveModelCatalogTier({
+      id: input.draft.model.modelID,
+      name: input.modelName ?? input.draft.model.modelID,
+      provider: { id: input.draft.model.providerID, name: input.draft.model.providerID },
+    })
+  if (resolvedTier === "pro" && input.canUsePro !== true) {
+    throw new Error(
+      `${input.modelName || input.draft.model.modelID} is a Pro model. Upgrade to Sutradhar Pro to use this model.`,
+    )
+  }
   const text = draftText(input.draft.prompt)
   const images = draftImages(input.draft.prompt)
   const setBusy = () => {
@@ -121,6 +151,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     prompt: input.draft.prompt,
     context: input.draft.context,
     images: encodedImages,
+    skills: input.draft.skills,
     text,
     sessionID: input.draft.sessionID,
     messageID,
@@ -197,6 +228,21 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
           : [],
       ),
     })
+    // Reconcile stale optimistic busy state if the turn already completed synchronously
+    const sessionMessages = input.sync.data.message[input.draft.sessionID] ?? []
+    const completedAssistant = sessionMessages.findLast(
+      (m) =>
+        m.role === "assistant" &&
+        m.parentID === messageID &&
+        typeof m.time?.completed === "number" &&
+        (m.error ||
+          (typeof m.finish === "string" &&
+            m.finish.length > 0 &&
+            !["tool-calls", "tool_use", "unknown"].includes(m.finish))),
+    )
+    if (completedAssistant) {
+      setIdle()
+    }
     return true
   } catch (err) {
     batch(() => {
@@ -237,7 +283,26 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const sync = useSync()
   const serverSync = useServerSync()
   const local = useLocal()
+  let skills: ReturnType<typeof useSkills> | undefined
+  try {
+    skills = useSkills()
+  } catch {
+    skills = undefined
+  }
   const permission = usePermission()
+  const entitlement = useSutradharEntitlement()
+  let dialog: ReturnType<typeof useDialog> | undefined
+  try {
+    dialog = useDialog()
+  } catch {
+    dialog = undefined
+  }
+  let platform: ReturnType<typeof usePlatform> | undefined
+  try {
+    platform = usePlatform()
+  } catch {
+    platform = undefined
+  }
   const prompt = input.prompt
   const layout = useLayout()
   const language = useLanguage()
@@ -329,16 +394,47 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const context = isChatMode ? submission.context.filter((item) => item.type !== "file") : submission.context
     const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
     const images = input.imageAttachments().slice()
+    const selectedSkills = (skills?.selected() ?? []).map((item) => ({
+      id: item.id,
+      name: item.name,
+      kind: (item.kind ?? "skill") as "skill" | "plugin",
+      prompt: skills!.prompt(item),
+    }))
     const mode = isChatMode ? "normal" : input.mode()
 
-    if (text.trim().length === 0 && images.length === 0 && input.commentCount() === 0) {
+    if (text.trim().length === 0 && images.length === 0 && input.commentCount() === 0 && selectedSkills.length === 0) {
       if (input.working()) void abort()
+      return
+    }
+
+    const updaterState = platform?.updater?.state()
+    if (isAppUpdateRequired(updaterState)) {
+      const version = updaterState && "version" in updaterState ? updaterState.version : undefined
+      showToast({
+        variant: "error",
+        title: "Update Required",
+        description: version
+          ? `Sutradhar Code v${version} is available. Install the update from the top bar before making AI calls.`
+          : "Install the available update from the top bar before making AI calls.",
+      })
+      return
+    }
+
+    if (!isSutradharGoogleAuthenticated()) {
+      showToast({
+        variant: "error",
+        title: "Sign In Required",
+        description: "Please sign in to your Sutradhar account to make AI calls.",
+      })
+      if (dialog) {
+        openSutradharAuthDialog(dialog, true)
+      }
       return
     }
 
     const modelSelection = input.model ?? local.model
     const currentModel = modelSelection.current()
-    const currentAgent = isChatMode ? { name: "chat" } : local.agent.current()
+    const currentAgent = local.agent.current() ?? (isChatMode ? { name: "chat" } : undefined)
     const variant = modelSelection.variant.current()
     if (!currentModel || !currentAgent) {
       showToast({
@@ -348,10 +444,59 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
 
+    const currentModelTier = resolveModelCatalogTier({
+      id: currentModel.id,
+      name: currentModel.name,
+      provider: { id: currentModel.provider.id, name: currentModel.provider.name },
+      tier: (currentModel as { tier?: "free" | "pro" }).tier,
+      harness: (currentModel as { harness?: "free" | "pro" }).harness,
+      family: (currentModel as { family?: string }).family,
+      options: (currentModel as { options?: Record<string, unknown> }).options,
+    })
+    if (currentModelTier === "pro" && !entitlement.canUsePro()) {
+      const upgradeUrl = entitlement.state().upgradeUrl
+      const reason = `${currentModel.name} is a Pro model. Upgrade to Sutradhar Pro to use this model.`
+      const freeCandidate = modelSelection.list().find(
+        (m) =>
+          resolveModelCatalogTier({
+            id: m.id,
+            name: m.name,
+            provider: { id: m.provider.id, name: m.provider.name },
+            tier: (m as { tier?: "free" | "pro" }).tier,
+            harness: (m as { harness?: "free" | "pro" }).harness,
+            family: (m as { family?: string }).family,
+            options: (m as { options?: Record<string, unknown> }).options,
+          }) === "free",
+      )
+      showToast({
+        variant: "error",
+        title: "Pro Model Error · Upgrade Required",
+        description: reason,
+        actions: [
+          {
+            label: "Upgrade to Pro",
+            onClick: () => openAdExternal(upgradeUrl, platform?.openExternalDirect ?? platform?.openExternal),
+          },
+        ],
+      })
+      if (dialog) {
+        openProUpgradeDialog(dialog, {
+          modelName: currentModel.name,
+          reason,
+          freeModelName: freeCandidate?.name,
+          onSwitchToFree: freeCandidate
+            ? () => modelSelection.set({ providerID: freeCandidate.provider.id, modelID: freeCandidate.id })
+            : undefined,
+        })
+      }
+      return
+    }
+
     input.addToHistory(currentPrompt, mode)
     input.resetHistoryNavigation()
 
-    const projectDirectory = sdk().directory
+    const chatDirectory = isChatMode ? getChatStorageDirectory(serverSync().data.path) : undefined
+    const projectDirectory = chatDirectory ?? sdk().directory
     const permissionState = permission.currentServerState()
     const isNewSession = !params.id
     const shouldAutoAccept = isNewSession && !isChatMode && input.autoAccept()
@@ -359,6 +504,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     let sessionDirectory = projectDirectory
     let client = sdk().client
+
+    if (isNewSession && chatDirectory && chatDirectory !== sdk().directory) {
+      client = sdk().createClient({
+        directory: chatDirectory,
+        throwOnError: true,
+      })
+      serverSync().child(chatDirectory)
+    }
 
     if (isNewSession) {
       if (worktreeSelection === "create") {
@@ -416,6 +569,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           return undefined
         })
       if (created) {
+        if (isChatMode) trackChatSession(created.id)
         seed(sessionDirectory, created)
         session = created
         await startTransition(() => {
@@ -452,6 +606,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       sessionDirectory,
       prompt: currentPrompt,
       context,
+      skills: selectedSkills.length > 0 ? selectedSkills : undefined,
       agent,
       model,
       variant,
@@ -459,6 +614,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     const clearInput = () => {
       submission.clear()
+      skills?.clearSelected()
       input.setMode("normal")
       input.setPopover(null)
     }
@@ -624,6 +780,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       draft,
       messageID,
       optimisticBusy: sessionDirectory === projectDirectory,
+      canUsePro: entitlement.canUsePro(),
+      modelTier: currentModelTier,
+      modelName: currentModel.name,
       before: waitForWorktree,
     }).catch((err) => {
       pending.delete(pendingKey(session.id))

@@ -49,3 +49,28 @@ export function useUpdaterAction() {
     },
   }
 }
+
+export function useTitlebarUpdate() {
+  const platform = usePlatform()
+  const updater = useUpdaterAction()
+
+  return {
+    version: () => {
+      const state = platform.updater?.state()
+      if (state?.status === "ready" || state?.status === "downloading" || state?.status === "installing") {
+        return state.version
+      }
+      return undefined
+    },
+    downloading: () => platform.updater?.state().status === "downloading",
+    progress: () => {
+      const state = platform.updater?.state()
+      return state?.status === "downloading" ? state.percent : undefined
+    },
+    installing: () => platform.updater?.state().status === "installing",
+    install: () => void platform.updater?.install(),
+    canCheck: () => Boolean(platform.updater && platform.updater.state().status !== "disabled"),
+    checking: () => platform.updater?.state().status === "checking",
+    check: () => void updater.run(),
+  }
+}

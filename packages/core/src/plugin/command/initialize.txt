@@ -1,6 +1,6 @@
-Create or update `AGENTS.md` for this repository.
+Create or update `sutradhar.md` for this repository at `${path}/sutradhar.md`.
 
-The goal is a compact instruction file that helps future Sutradhar sessions avoid mistakes and ramp up quickly. Every line should answer: "Would an agent likely miss this without help?" If not, leave it out.
+The goal is a crisp, high-signal project guide that helps every future Sutradhar session avoid mistakes, orient immediately, and follow consistent project discipline. Also ensure starter `implementation.md` and `progress.md` exist cleanly in `${path}` if missing.
 
 User-provided focus or constraints (honor these):
 $ARGUMENTS
@@ -11,55 +11,27 @@ Read the highest-value sources first:
 - `README*`, root manifests, workspace config, lockfiles
 - build, test, lint, formatter, typecheck, and codegen config
 - CI workflows and pre-commit / task runner config
-- existing instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.cursorrules`, `.github/copilot-instructions.md`)
-- repo-local Sutradhar config such as `sutradhar.json` or `sutradhar.json`
+- existing instruction files (`sutradhar.md`, `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.cursorrules`, `.github/copilot-instructions.md`)
+- repo-local Sutradhar config such as `sutradhar.json`
 
 If architecture is still unclear after reading config and docs, inspect a small number of representative code files to find the real entrypoints, package boundaries, and execution flow. Prefer reading the files that explain how the system is wired together over random leaf files.
 
 Prefer executable sources of truth over prose. If docs conflict with config or scripts, trust the executable source and only keep what you can verify.
 
-## What to extract
+## What to extract into `sutradhar.md`
 
 Look for the highest-signal facts for an agent working in this repo:
-- exact developer commands, especially non-obvious ones
-- how to run a single test, a single package, or a focused verification step
-- required command order when it matters, such as `lint -> typecheck -> test`
-- monorepo or multi-package boundaries, ownership of major directories, and the real app/library entrypoints
-- framework or toolchain quirks: generated code, migrations, codegen, build artifacts, special env loading, dev servers, infra deploy flow
-- testing quirks: fixtures, integration test prerequisites, snapshot workflows, required services, flaky or expensive suites
-- important constraints from existing instruction files worth preserving
-
-Good `AGENTS.md` content is usually hard-earned context that took reading multiple files to infer.
+- architecture overview, monorepo/package boundaries, and key entrypoints
+- exact developer commands (install, dev, build, lint, typecheck, single test) and required command ordering
+- framework or toolchain quirks: generated code, sidecar bundles, migrations, env loading, packaging, deploy flow
+- repo-specific conventions and constraints from existing docs worth preserving
+- mandatory agent workflow section reminding future runs to strictly maintain `sutradhar.md`, `implementation.md`, `progress.md`, and `todowrite` todos
 
 ## Questions
 
 Only ask the user questions if the repo cannot answer something important. Use the `question` tool for one short batch at most.
 
-Good questions:
-- undocumented team conventions
-- branch / PR / release expectations
-- missing setup or test prerequisites that are known but not written down
-
-Do not ask about anything the repo already makes clear.
-
 ## Writing rules
 
-Include only high-signal, repo-specific guidance such as:
-- exact commands and shortcuts the agent would otherwise guess wrong
-- architecture notes that are not obvious from filenames
-- conventions that differ from language or framework defaults
-- setup requirements, environment quirks, and operational gotchas
-- references to existing instruction sources that matter
-
-Exclude:
-- generic software advice
-- long tutorials or exhaustive file trees
-- obvious language conventions
-- speculative claims or anything you could not verify
-- content better stored in another file referenced via `sutradhar.json` `instructions`
-
-When in doubt, omit.
-
-Prefer short sections and bullets. If the repo is simple, keep the file simple. If the repo is large, summarize the few structural facts that actually change how an agent should work.
-
-If `AGENTS.md` already exists at `${path}`, improve it in place rather than rewriting blindly. Preserve verified useful guidance, delete fluff or stale claims, and reconcile it with the current codebase.
+Include only high-signal, repo-specific guidance. Exclude fluff, obvious language conventions, or unverified claims.
+If `sutradhar.md` already exists at `${path}/sutradhar.md`, improve it in place rather than rewriting blindly: preserve verified useful guidance, update stale entries, and reconcile it with the current codebase.

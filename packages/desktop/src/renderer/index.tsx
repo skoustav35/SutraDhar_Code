@@ -211,6 +211,10 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     openExternal(url: string) {
       window.api.openExternal(url)
     },
+    openExternalDirect(url: string) {
+      if (window.api.openExternalDirect) window.api.openExternalDirect(url)
+      else window.api.openExternal(url)
+    },
     openLocalFile(url: string) {
       window.api.openLocalFile(url)
     },
@@ -250,6 +254,44 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
       status: () => window.api.computerUse.status(),
       start: () => window.api.computerUse.start(),
       stop: () => window.api.computerUse.stop(),
+      pause: (reason?: string) => window.api.computerUse.pause?.(reason) ?? Promise.resolve({ paused: true }),
+      resume: () => window.api.computerUse.resume?.() ?? Promise.resolve({ paused: false }),
+      clearAudit: () => window.api.computerUse.clearAudit?.() ?? Promise.resolve({ cleared: true }),
+      capturePreview: () => window.api.computerUse.capturePreview?.() ?? Promise.resolve({ ok: false }),
+    },
+    agentMemory: {
+      get: () => window.api.agentMemory.get(),
+      upsert: (input) => window.api.agentMemory.upsert(input),
+      remove: (input) => window.api.agentMemory.remove(input),
+      clear: () => window.api.agentMemory.clear(),
+      searchChatRag: (query, limit) => window.api.agentMemory.searchChatRag(query, limit),
+    },
+    tokenAnalytics: {
+      global: () => window.api.tokenAnalytics.global(),
+    },
+    inbuiltBrowser: {
+      clearData: () => window.api.inbuiltBrowser?.clearData?.() ?? Promise.resolve(),
+      getCookieCount: (url?: string) => window.api.inbuiltBrowser?.getCookieCount?.(url) ?? Promise.resolve(0),
+      listCookies: (input) => window.api.inbuiltBrowser?.listCookies?.(input) ?? Promise.resolve([]),
+      setCookie: (input) => window.api.inbuiltBrowser?.setCookie?.(input) ?? Promise.resolve(),
+      deleteCookie: (url, name) => window.api.inbuiltBrowser?.deleteCookie?.(url, name) ?? Promise.resolve(),
+      importCookiesText: (raw) =>
+        window.api.inbuiltBrowser?.importCookiesText?.(raw) ?? Promise.resolve({ imported: 0, skipped: 0 }),
+      detectProfiles: () => window.api.inbuiltBrowser?.detectProfiles?.() ?? Promise.resolve([]),
+      importProfile: (profilePath) =>
+        window.api.inbuiltBrowser?.importProfile?.(profilePath) ?? Promise.resolve({ bookmarks: [], history: [] }),
+      detectCdp: () => window.api.inbuiltBrowser?.detectCdp?.() ?? Promise.resolve(null),
+      syncCdpCookies: (port) =>
+        window.api.inbuiltBrowser?.syncCdpCookies?.(port) ??
+        Promise.resolve({ ok: false, imported: 0, skipped: 0, error: "Desktop bridge unavailable" }),
+      launchCdpSync: (input) =>
+        window.api.inbuiltBrowser?.launchCdpSync?.(input) ??
+        Promise.resolve({ ok: false, port: input.port ?? 9222, message: "Desktop bridge unavailable" }),
+      registerTabs: (payload) => window.api.inbuiltBrowser?.registerTabs?.(payload),
+      onOpenUrl: (cb) => window.api.inbuiltBrowser?.onOpenUrl?.(cb) ?? (() => {}),
+      onAgentCommand: (cb) => window.api.inbuiltBrowser?.onAgentCommand?.(cb) ?? (() => {}),
+      onAgentStatus: (cb) => window.api.inbuiltBrowser?.onAgentStatus?.(cb) ?? (() => {}),
+      onDownload: (cb) => window.api.inbuiltBrowser?.onDownload?.(cb) ?? (() => {}),
     },
 
     restart: async () => {

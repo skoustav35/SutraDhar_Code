@@ -7,6 +7,7 @@ import { pathKey } from "@/utils/path-key"
 import { createSidepaneController, type SidepaneController } from "./sidepane-controller"
 import { displaySidepaneSessionTitle } from "./sidepane-data"
 import type { SidebarProject, SidebarWorkspace, WorkspaceSidebarController } from "../workspace-sidebar-types"
+import { SidebarAdCompartment } from "../ads/ad-slots"
 import "./sidepane.css"
 
 function createKeyedItems<T>(items: Accessor<readonly T[]>, key: (item: T) => string) {
@@ -96,7 +97,7 @@ function SidepaneSessionRow(props: {
     if (await action.run(() => props.controller.archiveChat(props.session))) close()
   }
 
-  const title = () => displaySidepaneSessionTitle(props.session, language.t("command.session.new"))
+  const title = () => displaySidepaneSessionTitle(props.session, "Naming chat…")
 
   return (
     <li
@@ -404,10 +405,12 @@ function SidepaneProjectCard(props: {
       : undefined,
   )
 
+  const projectCollapseKey = () => `project:${props.project.root}`
+
   const singleExpanded = () => {
     if (props.forceExpanded) return true
     const ws = singleWorkspace()
-    return ws ? !props.controller.collapsed(ws.directory) : true
+    return ws ? !props.controller.collapsed(ws.directory) : !props.controller.collapsed(projectCollapseKey())
   }
 
   const totalSessions = createMemo(() =>
@@ -451,17 +454,25 @@ function SidepaneProjectCard(props: {
         <Show
           when={singleWorkspace()}
           fallback={
-            <div class="workspace-sidebar__project-main">
+            <button
+              type="button"
+              class="workspace-sidebar__project-main"
+              aria-expanded={singleExpanded()}
+              aria-controls={collapseId}
+              title={props.project.root}
+              onClick={() => props.controller.toggleCollapsed(projectCollapseKey())}
+            >
+              <Icon name="chevron-down" class="workspace-sidebar__chevron" data-expanded={singleExpanded()} />
               <span class="workspace-sidebar__project-mark" aria-hidden="true">
                 <Icon name="folder" />
               </span>
-              <h3 id={`${id}-title`} class="workspace-sidebar__truncate" title={props.project.root}>
+              <h3 id={`${id}-title`} class="workspace-sidebar__truncate">
                 <span dir="auto">{props.project.name}</span>
               </h3>
               <Show when={totalSessions() > 0}>
                 <span class="workspace-sidebar__project-count">{totalSessions()}</span>
               </Show>
-            </div>
+            </button>
           }
         >
           {(ws) => (
@@ -521,6 +532,20 @@ function SidepaneProjectCard(props: {
               <Icon name="workspace-new" />
             </button>
           </Show>
+          <Show when={props.controller.closeProject}>
+            {(onClose) => (
+              <button
+                class="workspace-sidebar__icon-button"
+                type="button"
+                aria-label={language.t("common.close")}
+                title={language.t("common.close")}
+                disabled={pending()}
+                onClick={() => onClose()(props.project.root)}
+              >
+                <Icon name="close" size="small" />
+              </button>
+            )}
+          </Show>
         </div>
       </div>
 
@@ -579,23 +604,56 @@ function SidepaneProjectCard(props: {
         </form>
       </Show>
 
-      <div class="workspace-sidebar__workspaces">
-        <For each={workspaces.keys()}>
-          {(key) => (
-            <Show when={workspaces.get(key)}>
-              {(workspace) => (
-                <SidepaneWorkspaceGroup
-                  controller={props.controller}
-                  workspace={workspace()}
-                  flat={!!singleWorkspace()}
-                  collapseId={singleWorkspace() ? collapseId : undefined}
-                  forceExpanded={props.forceExpanded}
-                />
-              )}
-            </Show>
-          )}
-        </For>
-      </div>
+      <Show
+        when={singleWorkspace()}
+        fallback={
+          <div
+            id={collapseId}
+            class="workspace-sidebar__collapse"
+            data-expanded={singleExpanded()}
+            inert={!singleExpanded()}
+            aria-hidden={!singleExpanded()}
+          >
+            <div class="workspace-sidebar__collapse-inner">
+              <div class="workspace-sidebar__workspaces">
+                <For each={workspaces.keys()}>
+                  {(key) => (
+                    <Show when={workspaces.get(key)}>
+                      {(workspace) => (
+                        <SidepaneWorkspaceGroup
+                          controller={props.controller}
+                          workspace={workspace()}
+                          flat={false}
+                          collapseId={undefined}
+                          forceExpanded={props.forceExpanded}
+                        />
+                      )}
+                    </Show>
+                  )}
+                </For>
+              </div>
+            </div>
+          </div>
+        }
+      >
+        <div class="workspace-sidebar__workspaces">
+          <For each={workspaces.keys()}>
+            {(key) => (
+              <Show when={workspaces.get(key)}>
+                {(workspace) => (
+                  <SidepaneWorkspaceGroup
+                    controller={props.controller}
+                    workspace={workspace()}
+                    flat={true}
+                    collapseId={collapseId}
+                    forceExpanded={props.forceExpanded}
+                  />
+                )}
+              </Show>
+            )}
+          </For>
+        </div>
+      </Show>
     </section>
   )
 }
@@ -720,7 +778,8 @@ export function SidepaneView(props: { controller: WorkspaceSidebarController | S
         inert={!props.controller.open()}
         aria-hidden={!props.controller.open()}
       >
-        <header class="workspace-sidebar__header">
+        <div class="workspace-sidebar__tree-zone">
+          <header class="workspace-sidebar__header">
           <div class="workspace-sidebar__header-row">
             <h2>{isChatMode() ? "Chats" : language.t("sidebar.workspaces.title")}</h2>
             <Show when={isChatMode() ? sidepaneCtrl()?.chats().length : sidepaneCtrl()?.sessionCount()}>
@@ -902,6 +961,9 @@ export function SidepaneView(props: { controller: WorkspaceSidebarController | S
             </Show>
           </Show>
         </div>
+        </div>
+
+        <SidebarAdCompartment opened={() => props.controller.open()} />
       </div>
     </aside>
   )

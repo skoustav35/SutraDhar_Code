@@ -3,6 +3,7 @@ import { createStore } from "solid-js/store"
 import { uniqueBy } from "remeda"
 import { createSimpleContext } from "@sutradhar/ui/context"
 import { useProviders } from "@/hooks/use-providers"
+import { isSutradharGoogleAuthenticated } from "@/context/sutradhar-auth"
 import { Persist, persisted } from "@/utils/persist"
 
 export type ModelKey = { providerID: string; modelID: string }
@@ -37,6 +38,7 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
     )
 
     const available = createMemo(() => {
+      if (!isSutradharGoogleAuthenticated()) return []
       const hidden = new Set(["deepseek", "coarena"])
       const connectedList = providers.connected().filter((p) => !hidden.has(p.id))
       const providerList =
@@ -58,13 +60,41 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
       return map
     })
 
-    const list = createMemo(() =>
-      (available() ?? []).map((m) => ({
-        ...m,
-        name: m.name.replace("(latest)", "").trim(),
-        latest: m.name.includes("(latest)"),
-      })),
-    )
+    const itemCache = new Map<string, { sig: string; value: any }>()
+
+    const list = createMemo(() => {
+      const nextItems = (available() ?? []).map((m) => {
+        const isSutradhar = m.provider.id === "sutradhar"
+        const cleanName = isSutradhar ? m.name.trim() : m.name.replace("(latest)", "").trim()
+        const latest = !isSutradhar && m.name.includes("(latest)")
+        const key = `${m.provider.id}:${m.id}`
+        const opts = (m as { options?: Record<string, unknown> }).options
+        const sortOrder = opts?.sortOrder ?? ""
+        const optTier = opts?.tier ?? ""
+        const optHarness = opts?.harness ?? ""
+        const optCreditCost = opts?.creditCost ?? (m as { creditCost?: unknown }).creditCost ?? ""
+        const optFastMode = opts?.fastMode === true ? 1 : 0
+        const optDescription = typeof opts?.description === "string" ? opts.description.trim() : ""
+        const description = ((m as { description?: string }).description ?? "").trim() || optDescription
+        const reasoningFlag = Boolean(
+          (m as { reasoning?: boolean }).reasoning || m.capabilities?.reasoning || opts?.reasoning === true,
+        )
+        const sig = `${cleanName}|${latest ? 1 : 0}|${(m as { tier?: string }).tier ?? ""}|${optTier}|${
+          (m as { harness?: string }).harness ?? ""
+        }|${optHarness}|${optCreditCost}|${optFastMode}|${sortOrder}|${description}|${m.limit?.context ?? 0}|${reasoningFlag ? 1 : 0}|${m.cost?.input ?? ""}`
+        const cached = itemCache.get(key)
+        if (cached && cached.sig === sig) return cached.value
+        const value = {
+          ...m,
+          name: cleanName,
+          latest,
+          ...(description ? { description } : {}),
+        }
+        itemCache.set(key, { sig, value })
+        return value
+      })
+      return nextItems
+    })
 
     const find = (key: ModelKey) => list().find((m) => m.id === key.modelID && m.provider.id === key.providerID)
 
